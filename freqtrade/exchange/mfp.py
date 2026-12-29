@@ -366,18 +366,18 @@ class _MfpCcxtSurface:
 
     def fetch_order(self, id: str, symbol: str | None = None,
                     params: dict | None = None) -> dict:
-        # Freqtrade passes the server order id here. MFP's client_order_id query
-        # is only for recovering a submission whose response was lost.
+        # Use MFP's direct order endpoint; the recent-orders list is bounded and
+        # must not be treated as a complete historical order lookup.
         self.load_markets()
-        rows = _rows(self.client.get_orders(account_id=self.client.account_id))
-        found = next((o for o in rows if str(o.get("id") or o.get("order_id")) == str(id)
-                      or str(o.get("client_order_id")) == str(id)), None)
-        if found is None:
-            raise OperationalException(f"MFP order {id} was not found.")
-        market = self.market(symbol) if symbol else self.markets_by_id.get(str(found.get("market_id") or found.get("marketId") or ""))
+        raw = _unwrap(self.client.get_order(str(id)))
+        if not isinstance(raw, dict):
+            raise OperationalException(f"MFP order {id} response is invalid.")
+        market = self.market(symbol) if symbol else self.markets_by_id.get(
+            str(raw.get("market_id") or "")
+        )
         if not market:
             raise OperationalException("MFP order response has no recognized market.")
-        return self._normalize_order(found, market)
+        return self._normalize_order(raw, market)
 
     def fetch_open_orders(self, symbol: str | None = None, since: int | None = None,
                           limit: int | None = None, params: dict | None = None) -> list[dict]:
@@ -385,12 +385,11 @@ class _MfpCcxtSurface:
         rows = _rows(self.client.get_orders(account_id=self.client.account_id, status="working"))
         result = []
         for raw in rows:
-            status = str(raw.get("status") or "").lower()
-            if status not in {"open", "new", "working", "partially_filled", "partially-filled"}:
-                continue
-            market = self.markets_by_id.get(str(raw.get("market_id") or raw.get("marketId") or ""))
+            market = self.markets_by_id.get(str(raw.get("market_id") or ""))
             if market and (symbol is None or market["symbol"] == symbol):
-                result.append(self._normalize_order(raw, market))
+                normalized = self._normalize_order(raw, market)
+                if normalized["status"] == "open":
+                    result.append(normalized)
         return result
 
     def cancel_order(self, id: str, symbol: str | None = None,
@@ -400,17 +399,32 @@ class _MfpCcxtSurface:
 
     @staticmethod
     def _normalize_order(raw: dict, market: dict) -> dict:
-        status = str(raw.get("status") or "open").lower().replace("-", "_")
+        status = str(raw.get("status") or "pending").lower().replace("-", "_")
         status = {
-            "filled": "closed", "partially_filled": "open", "partiallyfilled": "open",
-            "working": "open", "pending": "open", "accepted": "open", "new": "open",
-            "cancelled": "canceled", "expired": "canceled", "failed": "rejected",
+            "filled": "closed",
+            "partially_filled": "open",
+            "partiallyfilled": "open",
+            "resting": "open",
+            "working": "open",
+            "pending": "open",
+            "accepted": "open",
+            "new": "open",
+            "cancel_requested": "open",
+            "cancelled": "canceled",
+            "expired": "canceled",
+            "failed": "rejected",
         }.get(status, status)
-        amount = float(raw.get("size", raw.get("amount", raw.get("original_size", 0))) or 0)
+
+        # MFP initial_size is the original quantity; size is remaining quantity
+        # after partial fills.
+        amount = float(raw.get("initial_size", raw.get("original_size", raw.get("amount", raw.get("size", 0)))) or 0)
         filled = float(raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0))) or 0)
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
-        remaining = max(0.0, amount-filled) if remaining_raw is None else max(0.0, float(remaining_raw))
-        timestamp = raw.get("created_at_ms", raw.get("timestamp"))
+        if remaining_raw is None and "initial_size" in raw and "size" in raw:
+            remaining_raw = raw.get("size")
+        remaining = max(0.0, amount - filled) if remaining_raw is None else max(0.0, float(remaining_raw))
+
+        timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
                 from datetime import datetime
@@ -419,17 +433,25 @@ class _MfpCcxtSurface:
                 ).timestamp() * 1000)
             except (TypeError, ValueError):
                 timestamp = None
+
         return {
             "id": str(raw.get("id") or raw.get("order_id") or ""),
             "clientOrderId": raw.get("client_order_id", raw.get("clientOrderId")),
-            "timestamp": timestamp, "datetime": raw.get("created_at", raw.get("datetime")),
-            "lastTradeTimestamp": raw.get("updated_at_ms", raw.get("updated_at")),
-            "symbol": market["symbol"], "type": str(raw.get("type") or raw.get("order_type") or "market").lower(),
-            "side": str(raw.get("side") or "").lower(), "price": raw.get("price", raw.get("limit_price")),
-            "average": raw.get("average_price", raw.get("average", raw.get("avg_fill_price"))),
-            "amount": amount, "filled": filled, "remaining": remaining,
-            "cost": raw.get("cost", raw.get("filled_notional")), "status": status,
-            "fee": raw.get("fee"), "reduceOnly": bool(raw.get("reduce_only", raw.get("reduceOnly", False))),
+            "timestamp": timestamp,
+            "datetime": raw.get("created_at", raw.get("datetime")),
+            "lastTradeTimestamp": raw.get("settled_at", raw.get("canceled_at", raw.get("updated_at_ms", raw.get("updated_at")))),
+            "symbol": market["symbol"],
+            "type": str(raw.get("type") or raw.get("mode") or raw.get("order_type") or "market").lower(),
+            "side": str(raw.get("side") or "").lower(),
+            "price": raw.get("limit_price", raw.get("price", raw.get("expected_price"))),
+            "average": raw.get("fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price")))),
+            "amount": amount,
+            "filled": filled,
+            "remaining": remaining,
+            "cost": raw.get("notional", raw.get("cost", raw.get("filled_notional"))),
+            "status": status,
+            "fee": raw.get("fee"),
+            "reduceOnly": bool(raw.get("reduce_only", raw.get("reduceOnly", False))),
             "info": raw,
         }
 
