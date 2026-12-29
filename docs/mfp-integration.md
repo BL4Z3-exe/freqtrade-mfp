@@ -2,9 +2,11 @@
 
 ## Current implementation status
 
-The MFP transport layer now uses the official public REST and WebSocket APIs.
-The Freqtrade exchange lifecycle is not yet wired to these transports. Do not
-configure `exchange.name=mfp` for live trading yet.
+The MFP transport layer is connected to an initial exported Freqtrade `Mfp`
+exchange subclass. The adapter bypasses CCXT venue discovery and provides a
+CCXT-shaped facade over MFP REST + candle-history APIs. This is an initial
+integration: use sandbox and dry-run only until the remaining compatibility and
+end-to-end checks below pass.
 
 Implemented:
 - REST authentication with environment selection from `fp_test_` / `fp_live_`.
@@ -26,15 +28,26 @@ Implemented:
   timestamps; consumers must preserve precision and convert timestamps
   correctly.
 
-Not yet implemented:
-- Freqtrade `Exchange` subclass and resolver/config integration. This is the
-  major remaining blocker: the base class assumes a CCXT exchange implementation,
-  while MFP exposes a REST + WebSocket API.
-- Mapping MFP market catalogue entries (provider + coin) to Freqtrade pairs.
-- Freqtrade OHLCV cache/backfill and candle normalization using the new stream.
-- Translation between Freqtrade order/position models and MFP response models.
-- End-to-end sandbox tests, partial-fill handling, reconnect recovery, and
-  risk-policy enforcement inside Freqtrade's entry/exit pipeline.
+Implemented in the initial adapter:
+- `Mfp` is exported from `freqtrade.exchange`, so the Freqtrade resolver can
+  discover `exchange.name: mfp` without falling back to generic CCXT.
+- Market identities retain MFP's exact `provider|coin` market id and map to
+  Freqtrade pair symbols.
+- Historical OHLCV uses the official MFP `candles.history` stream request and
+  the existing validated OHLCV normalizer.
+- Account balance, positions, quotes, order lookup, open-order lookup, order
+  submission, cancellation, and reduce-only position close have initial mappings.
+- Order submission requires both non-dry-run operation and the explicit
+  `exchange.mfp_allow_order_submission: true` setting. The default is false.
+
+Still requires sandbox verification before real use:
+- Confirm actual `/v1/markets`, account, position, and order response schemas
+  against a real sandbox account; the adapter accepts documented/observed field
+  aliases but has not yet passed live API contract tests.
+- Freqtrade's full order lifecycle, stoploss/TP behavior, partial fills,
+  precision/contract sizing, and challenge trading-policy enforcement.
+- Persistent live candle subscription, reconnect/backfill recovery, and rate
+  limit coordination (history currently uses one-shot stream requests).
 - Android/Termux dependency and runtime validation.
 
 ## MFP market-data source
@@ -75,6 +88,26 @@ python scripts/mfp_smoke_test.py
 
 It reads API info, markets, accounts, the selected account snapshot, trading
 policy, and open positions. It never submits or changes an order.
+
+## Freqtrade configuration (sandbox / dry-run first)
+
+```json
+{
+  "trading_mode": "futures",
+  "margin_mode": "cross",
+  "exchange": {
+    "name": "mfp",
+    "key": "${MFP_API_KEY}",
+    "account_id": "${MFP_ACCOUNT_ID}",
+    "mfp_allow_order_submission": false
+  }
+}
+```
+
+The API key can also be supplied through `MFP_API_KEY`; never commit a real key.
+The adapter currently maps a minimal CCXT-compatible surface, not every Freqtrade
+exchange feature. Do not switch off dry-run or enable `mfp_allow_order_submission`
+until sandbox order/exit/partial-fill tests have been completed.
 
 ## Safety
 
