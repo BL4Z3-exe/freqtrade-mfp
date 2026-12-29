@@ -58,3 +58,19 @@ def test_quote_uses_encoded_market_id_and_data_envelope():
         assert args[1] == "/v1/markets/binance%7CBTCUSDT/quote"
         assert kwargs["params"] == {"side": "buy", "size": 0.001}
         client.close()
+
+
+@pytest.mark.parametrize("key,wrong_url", [
+    ("fp_test_example", LIVE_API_URL),
+    ("fp_live_example", SANDBOX_API_URL),
+])
+def test_api_key_cannot_be_sent_to_the_other_environment(key, wrong_url):
+    with patch("freqtrade.exchange.mfp_client.httpx.Client"):
+        with pytest.raises(ValueError, match="environment mismatch"):
+            MyFundedPerpsClient(api_key=key, base_url=wrong_url)
+
+
+def test_unknown_api_key_prefix_is_rejected():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client"):
+        with pytest.raises(ValueError, match="Unrecognized MFP API key prefix"):
+            MyFundedPerpsClient(api_key="not-an-mfp-key")
