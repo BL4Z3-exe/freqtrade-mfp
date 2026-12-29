@@ -304,6 +304,15 @@ def test_mfp_position_normalization_uses_canonical_rest_schema():
     assert position["unrealizedPnl"] is None
 
 
+def test_mfp_exchange_supports_both_documented_margin_modes():
+    from freqtrade.enums import MarginMode, TradingMode
+
+    pairs = Mfp._supported_trading_mode_margin_pairs
+    assert (TradingMode.FUTURES, MarginMode.CROSS) in pairs
+    assert (TradingMode.FUTURES, MarginMode.ISOLATED) in pairs
+    assert len(pairs) == 2
+
+
 def test_mfp_position_contract_size_converts_market_units_to_contracts():
     surface = _position_surface({
         "id": "position-cme",
