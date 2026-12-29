@@ -343,8 +343,11 @@ class MyFundedPerpsClient:
         }
         if order_type != "market":
             payload["type"] = order_type
-        if client_order_id:
-            payload["client_order_id"] = client_order_id
+        # Every write gets a stable client id so an ambiguous network failure
+        # can be reconciled with GET /v1/orders?client_order_id=... . Never
+        # retry a POST with a new idempotency key after an unknown outcome.
+        client_order_id = client_order_id or str(uuid4())
+        payload["client_order_id"] = client_order_id
 
         # Never trust a strategy-supplied/stale expected price. MFP requires
         # the midpoint from a fresh executable quote for this exact side and size.
@@ -368,9 +371,36 @@ class MyFundedPerpsClient:
             raise MyFundedPerpsAPIError("MFP quote midpoint must be positive.")
         payload["expected_price"] = quoted_mid
 
-        return self._request(
-            "POST",
-            "/v1/orders",
-            payload=payload,
-            idempotency_key=idempotency_key or str(uuid4()),
-        )
+        stable_idempotency_key = idempotency_key or str(uuid4())
+        try:
+            return self._request(
+                "POST",
+                "/v1/orders",
+                payload=payload,
+                idempotency_key=stable_idempotency_key,
+            )
+        except MyFundedPerpsAPIError as exc:
+            if exc.recovery != "check_status":
+                raise
+            # The server may have accepted the order even though the client
+            # never received its response. Reconcile by the stable client id;
+            # if the lookup is empty/ambiguous, surface the unknown outcome and
+            # do not submit another order.
+            recovered = self.get_orders(client_order_id=client_order_id)
+            rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
+            if isinstance(rows, dict):
+                rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
+            if not isinstance(rows, list):
+                raise MyFundedPerpsAPIError(
+                    "MFP order submission outcome is unknown and client-order lookup was invalid.",
+                    recovery="manual_reconciliation",
+                ) from exc
+            matches = [row for row in rows if isinstance(row, dict) and
+                       str(row.get("client_order_id") or row.get("clientOrderId") or "") == client_order_id]
+            if len(matches) == 1:
+                return {"data": matches[0]}
+            raise MyFundedPerpsAPIError(
+                "MFP order submission outcome is unknown; no unique order was found by client_order_id. "
+                "Do not retry until the account order history is reconciled.",
+                recovery="manual_reconciliation",
+            ) from exc
