@@ -204,7 +204,7 @@ def test_create_order_refuses_quote_without_midpoint():
 
 
 def test_order_client_id_lookup_rejects_pagination_or_status():
-    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+    with patch("freqtrade.exchange.mfp_client.httpx.Client"):
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
