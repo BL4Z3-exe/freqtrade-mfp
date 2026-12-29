@@ -142,6 +142,18 @@ def test_create_order_refuses_quote_without_midpoint():
 
 
 
+def test_direct_order_lookup_uses_order_id_path():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"id": "order-123"}})
+        client = MyFundedPerpsClient(api_key="fp_test_example")
+        assert client.get_order("order-123") == {"data": {"id": "order-123"}}
+        args, kwargs = transport.request.call_args
+        assert args == ("GET", "/v1/orders/order-123")
+        assert kwargs["params"] is None
+        client.close()
+
+
 def test_markets_request_includes_account_for_effective_leverage():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
