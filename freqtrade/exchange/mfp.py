@@ -206,19 +206,37 @@ class _MfpCcxtSurface:
                                if m["provider"] == provider and m["coin"] == coin), None)
             if not market:
                 continue
-            size = float(raw.get("size", raw.get("quantity", raw.get("contracts", 0))) or 0)
+            size_value = raw.get(
+                "size", raw.get("quantity", raw.get("contracts", raw.get("position_size", 0)))
+            )
+            size = float(size_value or 0)
             if size == 0:
                 continue
-            raw_side = str(raw.get("side") or "").lower()
-            side = {"buy": "long", "sell": "short"}.get(raw_side, raw_side)
+            raw_side = str(
+                raw.get("side") or raw.get("position_side") or raw.get("positionSide") or ""
+            ).lower()
+            side = {"buy": "long", "sell": "short", "long": "long", "short": "short"}.get(
+                raw_side, raw_side
+            )
+            if side not in {"long", "short"}:
+                # Signed quantities are a safe fallback only when the API omits side.
+                side = "long" if size > 0 else "short"
+            def number(*keys: str, default: float = 0.0) -> float:
+                value = next((raw[key] for key in keys if raw.get(key) is not None), default)
+                return float(value or 0)
             output.append({
-                "id": str(raw.get("id") or raw.get("position_id") or ""),
+                "id": str(raw.get("id") or raw.get("position_id") or raw.get("positionId") or ""),
                 "symbol": market["symbol"], "side": side,
-                "contracts": abs(size), "contractSize": 1,
-                "entryPrice": float(raw.get("entry_price", raw.get("entryPrice", 0)) or 0),
-                "markPrice": float(raw.get("mark_price", raw.get("markPrice", 0)) or 0),
-                "unrealizedPnl": float(raw.get("unrealized_pnl", raw.get("unrealizedPnl", 0)) or 0),
-                "leverage": float(raw.get("leverage", 1) or 1),
+                "contracts": abs(size), "contractSize": float(raw.get("contract_size", 1) or 1),
+                "entryPrice": number("entry_price", "entryPrice", "average_entry_price"),
+                "markPrice": number("mark_price", "markPrice", "mark"),
+                "unrealizedPnl": number("unrealized_pnl", "unrealizedPnl", "unrealized_profit"),
+                "leverage": number("leverage", default=1),
+                "liquidationPrice": number("liquidation_price", "liquidationPrice") or None,
+                "initialMargin": number("initial_margin", "initialMargin") or None,
+                "maintenanceMargin": number("maintenance_margin", "maintenanceMargin") or None,
+                "marginMode": raw.get("margin_mode", raw.get("marginMode")),
+                "notional": number("notional", "position_value") or None,
                 "info": raw,
             })
         return [p for p in output if symbols is None or p["symbol"] in symbols]
@@ -228,7 +246,7 @@ class _MfpCcxtSurface:
         market = self.market(symbol)
         count = min(max(int(limit or 500), 1), 1000)
         async def load() -> list[list]:
-            stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
+            stream = MyFundedPerpsMarketStream()
             try:
                 await stream.connect()
                 events = await stream.history(market["provider"], market["coin"], timeframe,
@@ -333,21 +351,36 @@ class _MfpCcxtSurface:
     @staticmethod
     def _normalize_order(raw: dict, market: dict) -> dict:
         status = str(raw.get("status") or "open").lower().replace("-", "_")
-        status = {"filled": "closed", "partially_filled": "open", "working": "open",
-                  "pending": "open", "accepted": "open", "new": "open",
-                  "cancelled": "canceled"}.get(status, status)
-        amount = float(raw.get("size", raw.get("amount", 0)) or 0)
-        filled = float(raw.get("filled_size", raw.get("filled", 0)) or 0)
+        status = {
+            "filled": "closed", "partially_filled": "open", "partiallyfilled": "open",
+            "working": "open", "pending": "open", "accepted": "open", "new": "open",
+            "cancelled": "canceled", "expired": "canceled", "failed": "rejected",
+        }.get(status, status)
+        amount = float(raw.get("size", raw.get("amount", raw.get("original_size", 0))) or 0)
+        filled = float(raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0))) or 0)
+        remaining_raw = raw.get("remaining_size", raw.get("remaining"))
+        remaining = max(0.0, amount-filled) if remaining_raw is None else max(0.0, float(remaining_raw))
+        timestamp = raw.get("created_at_ms", raw.get("timestamp"))
+        if timestamp is None and raw.get("created_at"):
+            try:
+                from datetime import datetime
+                timestamp = int(datetime.fromisoformat(
+                    str(raw["created_at"]).replace("Z", "+00:00")
+                ).timestamp() * 1000)
+            except (TypeError, ValueError):
+                timestamp = None
         return {
             "id": str(raw.get("id") or raw.get("order_id") or ""),
-            "clientOrderId": raw.get("client_order_id"),
-            "timestamp": raw.get("created_at_ms", raw.get("timestamp")),
-            "datetime": raw.get("created_at"),
-            "symbol": market["symbol"], "type": str(raw.get("type") or "market").lower(),
-            "side": str(raw.get("side") or "").lower(), "price": raw.get("price"),
-            "average": raw.get("average_price", raw.get("average")),
-            "amount": amount, "filled": filled, "remaining": max(0.0, amount-filled),
-            "cost": raw.get("cost"), "status": status, "fee": None, "info": raw,
+            "clientOrderId": raw.get("client_order_id", raw.get("clientOrderId")),
+            "timestamp": timestamp, "datetime": raw.get("created_at", raw.get("datetime")),
+            "lastTradeTimestamp": raw.get("updated_at_ms", raw.get("updated_at")),
+            "symbol": market["symbol"], "type": str(raw.get("type") or raw.get("order_type") or "market").lower(),
+            "side": str(raw.get("side") or "").lower(), "price": raw.get("price", raw.get("limit_price")),
+            "average": raw.get("average_price", raw.get("average", raw.get("avg_fill_price"))),
+            "amount": amount, "filled": filled, "remaining": remaining,
+            "cost": raw.get("cost", raw.get("filled_notional")), "status": status,
+            "fee": raw.get("fee"), "reduceOnly": bool(raw.get("reduce_only", raw.get("reduceOnly", False))),
+            "info": raw,
         }
 
 
