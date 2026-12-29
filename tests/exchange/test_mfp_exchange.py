@@ -316,5 +316,5 @@ def test_mfp_order_normalization_handles_fill_aliases_and_iso_timestamp():
     assert order["filled"] == 0.005
     assert order["remaining"] == 0.015
     assert order["average"] == "64000"
-    assert order["timestamp"] == 1798548000000
+    assert order["timestamp"] == 1798538400000
     assert order["reduceOnly"] is True
