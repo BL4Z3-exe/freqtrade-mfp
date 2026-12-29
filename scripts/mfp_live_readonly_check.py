@@ -1,5 +1,7 @@
 """Read-only verification of an MFP live API key.
 
+Used for safe post-trade checks; GET requests only, never order mutations.
+
 This verifier is exercised on gitpro-mfp pushes after repository secrets are loaded.
 
 Accepts only fp_live_ credentials and calls only GET /v1/accounts and
