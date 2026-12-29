@@ -147,6 +147,64 @@ class MyFundedPerpsClient:
             params["client_order_id"] = client_order_id
         return self._request("GET", "/v1/orders", params=params)
 
+    def get_trading_policy(self, account_id: str | None = None) -> Any:
+        """Read the effective account trading rules before sizing or execution."""
+        target = account_id or self.account_id
+        if not target:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        return self._request("GET", f"/v1/accounts/{target}/trading-policy")
+
+    def get_position(self, position_id: str) -> Any:
+        """Fetch one position by its MFP position id."""
+        return self._request("GET", f"/v1/positions/{position_id}")
+
+    def close_position(
+        self,
+        position_id: str,
+        size: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Submit a reduce-only position close; disabled unless trading is opted in."""
+        if not self.allow_order_submission:
+            raise RuntimeError("Position changes are disabled until explicitly enabled.")
+        payload = {"size": size} if size is not None else {}
+        return self._request(
+            "POST",
+            f"/v1/positions/{position_id}/close",
+            payload=payload,
+            idempotency_key=idempotency_key or str(uuid4()),
+        )
+
+    def cancel_order(
+        self, order_id: str, idempotency_key: str | None = None
+    ) -> Any:
+        """Cancel a working order; disabled unless trading is opted in."""
+        if not self.allow_order_submission:
+            raise RuntimeError("Order changes are disabled until explicitly enabled.")
+        return self._request(
+            "DELETE",
+            f"/v1/orders/{order_id}",
+            idempotency_key=idempotency_key or str(uuid4()),
+        )
+
+    def modify_order(
+        self,
+        order_id: str,
+        changes: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Modify a working order; disabled unless trading is opted in."""
+        if not self.allow_order_submission:
+            raise RuntimeError("Order changes are disabled until explicitly enabled.")
+        if not changes:
+            raise ValueError("At least one order field must be supplied.")
+        return self._request(
+            "PATCH",
+            f"/v1/orders/{order_id}",
+            payload=changes,
+            idempotency_key=idempotency_key or str(uuid4()),
+        )
+
     def create_order(
         self,
         market_id: str,
