@@ -87,8 +87,18 @@ class _MfpCcxtSurface:
                 market_id = f"{provider}|{coin}"
             if not provider or not coin or not market_id:
                 continue
-            base = str(raw.get("base") or raw.get("base_currency") or coin.split("/")[0])
-            quote = str(raw.get("quote") or raw.get("quote_currency") or "USD")
+            base = str(raw.get("base") or raw.get("base_currency") or raw.get("baseAsset") or "")
+            quote = str(raw.get("quote") or raw.get("quote_currency") or raw.get("quoteAsset") or "")
+            if not base or not quote:
+                normalized_coin = coin.replace("/", "").upper()
+                suffix = next((q for q in ("USDT", "USDC", "USD", "EUR", "BTC", "ETH")
+                               if normalized_coin.endswith(q) and len(normalized_coin) > len(q)), None)
+                if suffix:
+                    base = base or normalized_coin[:-len(suffix)]
+                    quote = quote or suffix
+                else:
+                    base = base or str(raw.get("symbol") or coin)
+                    quote = quote or "USD"
             symbol = str(raw.get("freqtrade_symbol") or raw.get("ccxt_symbol") or f"{base}/{quote}:{quote}")
             active = raw.get("active", raw.get("is_active", True))
             market = {
@@ -379,9 +389,7 @@ class Mfp(Exchange):
             api = getattr(self, name, None)
             if api is not None:
                 try:
-                    result = api.close()
-                    if asyncio.iscoroutine(result):
-                        result.close()
+                    api.client.close()
                 except Exception:
                     logger.debug("Error closing MFP API facade.", exc_info=True)
         loop = getattr(self, "loop", None)
