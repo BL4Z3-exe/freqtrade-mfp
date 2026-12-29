@@ -8,6 +8,7 @@ on:
     paths:
       - "freqtrade/exchange/mfp*.py"
       - "tests/exchange/test_mfp_*.py"
+      - "scripts/mfp_sandbox_position_check.py"
       - ".github/workflows/gitpro-mfp.yml"
       - "pyproject.toml"
       - "requirements*.txt"
