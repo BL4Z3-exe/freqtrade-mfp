@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -36,14 +35,9 @@ class MyFundedPerpsMarketStream:
         url: str = MARKET_STREAM_URL,
         request_timeout: float = 30.0,
     ) -> None:
-        self.api_key = api_key or os.getenv("MFP_API_KEY") or os.getenv("FP_API_KEY")
-        if not self.api_key:
-            raise ValueError("Set MFP_API_KEY (or FP_API_KEY) before connecting.")
-        if not (
-            self.api_key.startswith("fp_test_")
-            or self.api_key.startswith("fp_live_")
-        ):
-            raise ValueError("Unrecognized MFP API key prefix.")
+        # Public market data must never receive account credentials.
+        # Keep this ignored argument for backwards-compatible construction.
+        del api_key
         if url != MARKET_STREAM_URL:
             raise ValueError("MFP market data must use the documented public stream URL.")
         self.url = url
@@ -58,13 +52,12 @@ class MyFundedPerpsMarketStream:
         self._closed = False
 
     async def connect(self) -> None:
-        """Open the authenticated, compression-enabled WebSocket connection."""
+        """Open the public, compression-enabled WebSocket connection."""
         if self._socket is not None:
             return
         try:
             self._socket = await websockets.connect(
                 self.url,
-                additional_headers={"Authorization": f"Bearer {self.api_key}"},
                 compression="deflate",
                 ping_interval=20,
                 ping_timeout=20,
