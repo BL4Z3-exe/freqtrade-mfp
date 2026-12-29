@@ -136,6 +136,13 @@ class MyFundedPerpsMarketStream:
                     else:
                         future.set_result(frame)
                     continue
+                if frame.get("op") == "draining":
+                    for queue in self._subscriptions.values():
+                        queue.put_nowait({
+                            "op": "stream_error",
+                            "error": "MFP is draining this connection; reconnect and resubscribe.",
+                        })
+                    continue
                 if frame.get("op") == "sub_ok" and isinstance(frame_id, int):
                     topic = frame.get("sub")
                     if isinstance(topic, str):
@@ -180,10 +187,11 @@ class MyFundedPerpsMarketStream:
             async with asyncio.timeout(self.request_timeout):
                 return await future
         except TimeoutError as exc:
-            self._pending.pop(request_id, None)
             raise MyFundedPerpsMarketDataError(
                 f"MFP market-data request {method} timed out."
             ) from exc
+        finally:
+            self._pending.pop(request_id, None)
 
     async def history(
         self,
@@ -199,8 +207,8 @@ class MyFundedPerpsMarketStream:
         """Fetch retained historical candles; times are Unix milliseconds."""
         if not provider or not symbol or not interval:
             raise ValueError("provider, symbol, and interval are required.")
-        if not 1 <= limit <= 10000:
-            raise ValueError("limit must be between 1 and 10000.")
+        if limit < 1:
+            raise ValueError("limit must be positive.")
         if price_kind not in {"trade", "mark"}:
             raise ValueError("price_kind must be 'trade' or 'mark'.")
         if start_time is not None and end_time is not None and start_time > end_time:
@@ -235,24 +243,28 @@ class MyFundedPerpsMarketStream:
         """Subscribe to live candle events, optionally replaying retained bars."""
         if not provider or not symbol or not intervals:
             raise ValueError("provider, symbol, and intervals are required.")
-        if not 0 <= history_limit <= 10000:
-            raise ValueError("history_limit must be between 0 and 10000.")
+        if history_limit < 0:
+            raise ValueError("history_limit cannot be negative.")
         request_id = self._allocate_id()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self._subscriptions[request_id] = queue
-        await self._send(
-            {
-                "op": "sub",
-                "id": request_id,
-                "channel": "candles",
-                "payload": {
-                    "symbols": [symbol],
-                    "providers": [provider.lower()],
-                    "intervals": intervals,
-                    "historyLimit": history_limit,
-                },
-            }
-        )
+        try:
+            await self._send(
+                {
+                    "op": "sub",
+                    "id": request_id,
+                    "channel": "candles",
+                    "payload": {
+                        "symbols": [symbol],
+                        "providers": [provider.lower()],
+                        "intervals": intervals,
+                        "historyLimit": history_limit,
+                    },
+                }
+            )
+        except Exception:
+            self._subscriptions.pop(request_id, None)
+            raise
 
         async def events() -> AsyncIterator[dict[str, Any]]:
             try:
