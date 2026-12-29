@@ -219,8 +219,13 @@ class _MfpCcxtSurface:
                 raw_side, raw_side
             )
             if side not in {"long", "short"}:
-                # Signed quantities are a safe fallback only when the API omits side.
-                side = "long" if size > 0 else "short"
+                # A signed quantity can identify direction when the API omits side.
+                # Positive quantities are ambiguous, so never guess and risk closing
+                # the wrong side of a hedge-mode account.
+                if size < 0:
+                    side = "short"
+                else:
+                    continue
             def number(*keys: str, default: float = 0.0) -> float:
                 value = next((raw[key] for key in keys if raw.get(key) is not None), default)
                 return float(value or 0)
