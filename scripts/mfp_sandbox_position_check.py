@@ -66,7 +66,7 @@ def _verify_position_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             entry_price = float(position["entry_price"])
             leverage = float(position["leverage"])
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"Position row {index} has non-numeric size/price/leverage.") from exc
+            raise ValueError(f"Position row {index} has invalid size/price/leverage (non-numeric).") from exc
 
         if not position_id or not market_id:
             raise ValueError(f"Position row {index} has an empty id or market_id.")
