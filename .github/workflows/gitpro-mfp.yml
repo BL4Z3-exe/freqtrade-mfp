@@ -68,7 +68,7 @@ jobs:
         run: python scripts/mfp_live_readonly_check.py
 
       - name: Verify live trading credential and preflight approved BTC test (GET only)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp')
         env:
           MFP_LIVE_TRADING_API_KEY: ${{ secrets.MFP_LIVE_TRADING_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
