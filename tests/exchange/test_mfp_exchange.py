@@ -63,7 +63,7 @@ def test_real_exchange_resolver_initializes_mfp_and_syncs_markets(default_conf, 
             self.closed = False
             self.instances.append(self)
 
-        def get_markets(self):
+        def get_markets(self, account_id=None):
             return {
                 "data": [
                     {
@@ -115,7 +115,7 @@ def test_official_market_catalogue_flags_are_respected():
         "Client",
         (),
         {
-            "get_markets": lambda self: {
+            "get_markets": lambda self, account_id=None: {
                 "data": [
                     {
                         "market_id": "binance|BTCUSDT",
@@ -139,3 +139,26 @@ def test_official_market_catalogue_flags_are_respected():
     market = surface.load_markets()["BTC/USDT:USDT"]
     assert market["active"] is True
     assert market["reduce_only"] is True
+
+
+
+def test_mfp_balance_reads_nested_risk_snapshot():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "get_account": lambda self: {
+                "data": {
+                    "id": "sandbox-account",
+                    "risk": {
+                        "equity": "1000.50",
+                        "available_balance": "800.25",
+                        "margin_used": "200.25",
+                    },
+                }
+            }
+        },
+    )()
+    balance = surface.fetch_balance()
+    assert balance["USD"] == {"free": 800.25, "used": 200.25, "total": 1000.5}
