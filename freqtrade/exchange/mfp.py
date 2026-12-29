@@ -173,26 +173,45 @@ class _MfpCcxtSurface:
         account = _unwrap(self.client.get_account())
         if not isinstance(account, dict):
             raise OperationalException("MFP account response is not an object.")
-        # The current API places the risk snapshot under the risk key.
         risk = account.get("risk") if isinstance(account.get("risk"), dict) else {}
-        wallet = account.get("balance", account.get("wallet_balance"))
+        balance = account.get("balance", account.get("wallet_balance"))
         total = risk.get(
             "equity",
-            account.get("equity", account.get("margin_equity", account.get("marginEquity", wallet))),
+            account.get("equity", account.get("margin_equity", account.get("marginEquity", balance))),
         )
         free = risk.get(
             "available_balance",
             account.get("available_balance", account.get("available_margin", account.get("availableMargin"))),
         )
         used = risk.get("margin_used", account.get("margin_used"))
-        if wallet is None and total is None:
-            raise OperationalException("MFP account response has no balance/equity fields.")
-        total_f = float(total if total is not None else wallet)
-        free_f = float(free if free is not None else total_f)
-        used_f = float(used) if used is not None else max(0.0, total_f - free_f)
-        return {"USD": {"free": free_f, "used": used_f, "total": total_f},
-                "free": {"USD": free_f}, "used": {"USD": used_f},
-                "total": {"USD": total_f}, "info": account}
+
+        # available_balance is based on realized balance minus reserved margin,
+        # not equity (which can include unrealized PnL). Derive only from those
+        # documented inputs; never assume all equity is free collateral.
+        if free is None and balance is not None and used is not None:
+            free = max(0.0, float(balance) - float(used))
+        if used is None and balance is not None and free is not None:
+            used = max(0.0, float(balance) - float(free))
+        if total is None:
+            total = balance
+        if total is None or free is None or used is None:
+            raise OperationalException(
+                "MFP account response is missing equity/balance, available_balance, "
+                "or margin_used; refusing to fabricate available funds."
+            )
+        try:
+            total_f, free_f, used_f = float(total), float(free), float(used)
+        except (TypeError, ValueError) as exc:
+            raise OperationalException("MFP account balance fields are not numeric.") from exc
+        if not all(map(math.isfinite, (total_f, free_f, used_f))) or min(free_f, used_f) < 0:
+            raise OperationalException("MFP account balance fields are invalid.")
+        return {
+            "USD": {"free": free_f, "used": used_f, "total": total_f},
+            "free": {"USD": free_f},
+            "used": {"USD": used_f},
+            "total": {"USD": total_f},
+            "info": account,
+        }
 
     def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
         """Normalize the documented MFP one-way position schema for CCXT."""
