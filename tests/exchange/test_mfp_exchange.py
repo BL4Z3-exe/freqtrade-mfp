@@ -216,3 +216,30 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     assert len(FakeStream.instances) == 1
     assert FakeStream.instances[0].connect_count == 2
     assert FakeStream.instances[0].history_count == 2
+
+
+def test_reduce_only_close_selects_position_opposite_order_side():
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "sandbox-account"
+        closed_position_id = None
+
+        def close_position(self, position_id, size=None):
+            self.closed_position_id = position_id
+            return {"id": "close-1", "status": "filled", "size": size, "side": "sell"}
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT", "active": True}
+    surface.market = lambda symbol: market
+    surface.fetch_positions = lambda symbols: [
+        {"id": "short-position", "symbol": "BTC/USDT:USDT", "side": "short"},
+        {"id": "long-position", "symbol": "BTC/USDT:USDT", "side": "long"},
+    ]
+
+    result = surface.create_order(
+        "BTC/USDT:USDT", "market", "sell", 0.01,
+        params={"reduceOnly": True},
+    )
+    assert surface.client.closed_position_id == "long-position"
+    assert result["id"] == "close-1"
