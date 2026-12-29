@@ -48,3 +48,30 @@ def test_history_validates_limit():
 def test_market_stream_error_type_is_public():
     assert issubclass(MyFundedPerpsMarketDataError, Exception)
     assert MARKET_STREAM_URL.startswith("wss://")
+
+
+@pytest.mark.asyncio
+async def test_connect_never_sends_account_authorization(monkeypatch):
+    stream = MyFundedPerpsMarketStream(api_key="fp_live_example")
+    captured = {}
+
+    class FakeSocket:
+        def __aiter__(self):
+            async def empty():
+                if False:
+                    yield ""
+            return empty()
+
+        async def close(self):
+            return None
+
+    async def fake_connect(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeSocket()
+
+    monkeypatch.setattr("freqtrade.exchange.mfp_market_stream.websockets.connect", fake_connect)
+    await stream.connect()
+    await stream.close()
+    assert captured["url"] == MARKET_STREAM_URL
+    assert "additional_headers" not in captured
