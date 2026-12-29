@@ -219,11 +219,14 @@ class MyFundedPerpsClient:
         position_id: str,
         size: float | None = None,
         idempotency_key: str | None = None,
+        client_order_id: str | None = None,
     ) -> Any:
         """Submit a reduce-only position close; disabled unless trading is opted in."""
         if not self.allow_order_submission:
             raise RuntimeError("Position changes are disabled until explicitly enabled.")
         payload = {"size": size} if size is not None else {}
+        if client_order_id:
+            payload["client_order_id"] = client_order_id
         return self._request(
             "POST",
             f"/v1/positions/{position_id}/close",
