@@ -37,8 +37,18 @@ class MyFundedPerpsClient:
         if not self.api_key:
             raise ValueError("Set MFP_API_KEY or pass api_key.")
 
-        inferred_url = SANDBOX_API_URL if self.api_key.startswith("fp_test_") else LIVE_API_URL
-        self.base_url = (base_url or os.getenv("MFP_API_URL") or inferred_url).rstrip("/")
+        is_test_key = self.api_key.startswith("fp_test_")
+        is_live_key = self.api_key.startswith("fp_live_")
+        if not (is_test_key or is_live_key):
+            raise ValueError("Unrecognized MFP API key prefix; expected fp_test_ or fp_live_.")
+        inferred_url = SANDBOX_API_URL if is_test_key else LIVE_API_URL
+        selected_url = (base_url or os.getenv("MFP_API_URL") or inferred_url).rstrip("/")
+        # Never allow a test key to reach production, or a live key to reach sandbox.
+        if selected_url != inferred_url:
+            raise ValueError(
+                f"API key environment mismatch: this key must use {inferred_url}."
+            )
+        self.base_url = inferred_url
         self.account_id = account_id or os.getenv("MFP_ACCOUNT_ID")
         self.allow_order_submission = allow_order_submission
         self._client = httpx.Client(
