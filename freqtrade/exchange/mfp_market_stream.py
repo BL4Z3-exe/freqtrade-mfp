@@ -54,6 +54,7 @@ class MyFundedPerpsMarketStream:
         self._next_id = 1
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._subscriptions: dict[int, asyncio.Queue[dict[str, Any]]] = {}
+        self._subscription_topics: dict[int, str] = {}
         self._closed = False
 
     async def connect(self) -> None:
@@ -135,10 +136,19 @@ class MyFundedPerpsMarketStream:
                     else:
                         future.set_result(frame)
                     continue
-                if isinstance(frame.get("sub"), str):
-                    for queue in self._subscriptions.values():
+                if frame.get("op") == "sub_ok" and isinstance(frame_id, int):
+                    topic = frame.get("sub")
+                    if isinstance(topic, str):
+                        self._subscription_topics[frame_id] = topic
+                    queue = self._subscriptions.get(frame_id)
+                    if queue:
                         queue.put_nowait(frame)
-                elif frame.get("op") in {"sub_err", "end"}:
+                elif frame.get("op") == "events":
+                    topic = frame.get("sub")
+                    for sub_id, queue in self._subscriptions.items():
+                        if self._subscription_topics.get(sub_id) == topic:
+                            queue.put_nowait(frame)
+                elif frame.get("op") in {"snapshot_end", "sub_err", "end"}:
                     if isinstance(frame_id, int):
                         queue = self._subscriptions.get(frame_id)
                         if queue:
@@ -258,6 +268,7 @@ class MyFundedPerpsMarketStream:
                                 yield event
             finally:
                 self._subscriptions.pop(request_id, None)
+                self._subscription_topics.pop(request_id, None)
                 if self._socket is not None and not self._closed:
                     await self._send({"op": "unsub", "id": request_id})
 
