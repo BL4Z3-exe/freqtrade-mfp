@@ -134,7 +134,8 @@ class _MfpCcxtSurface:
             raise OperationalException("MFP quote response is invalid.")
         bid = float(quote.get("bid") or quote.get("mid") or 0)
         ask = float(quote.get("ask") or quote.get("mid") or 0)
-        last = float(quote.get("mid") or (bid + ask) / 2 if bid and ask else 0)
+        last_raw = quote.get("mid")
+        last = float(last_raw) if last_raw is not None else ((bid + ask) / 2 if bid and ask else 0.0)
         if not last:
             raise OperationalException(f"MFP returned no usable quote for {symbol}.")
         return {"symbol": symbol, "timestamp": quote.get("timestamp"),
@@ -226,13 +227,29 @@ class _MfpCcxtSurface:
         account = self.client.account_id
         if not account:
             raise OperationalException("Set MFP_ACCOUNT_ID or exchange.account_id.")
-        response = _unwrap(self.client.create_order(
-            market_id=market["id"], side=side.lower(), size=float(amount),
-            expected_price=float(price or 0), leverage=float(params.get("leverage", 1)),
-            margin_mode=str(params.get("marginMode", "cross")),
-            order_type=type.lower(), account_id=account,
-            client_order_id=params.get("clientOrderId"),
-        ))
+        if params.get("reduceOnly"):
+            positions = self.fetch_positions([symbol])
+            position = next((p for p in positions if p.get("symbol") == symbol), None)
+            if not position or not position.get("id"):
+                raise OperationalException(f"No MFP position is available to reduce for {symbol}.")
+            response = _unwrap(self.client.close_position(
+                str(position["id"]), size=float(amount)
+            ))
+        else:
+            # MFP requires a positive expected_price even for market orders.
+            # Obtain an executable quote here; the REST client obtains a second
+            # fresh quote immediately before POST /v1/orders.
+            quote = _unwrap(self.client.get_quote(market["id"], side.lower(), float(amount)))
+            mid = float(quote.get("mid") or 0) if isinstance(quote, dict) else 0
+            if mid <= 0:
+                raise OperationalException("MFP did not return a positive executable quote midpoint.")
+            response = _unwrap(self.client.create_order(
+                market_id=market["id"], side=side.lower(), size=float(amount),
+                expected_price=mid, leverage=float(params.get("leverage", 1)),
+                margin_mode=str(params.get("marginMode", "cross")),
+                order_type=type.lower(), account_id=account,
+                client_order_id=params.get("clientOrderId"),
+            ))
         if not isinstance(response, dict):
             raise OperationalException("MFP create-order response is invalid.")
         return self._normalize_order(response, market)
