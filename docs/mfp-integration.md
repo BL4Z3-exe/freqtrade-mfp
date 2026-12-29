@@ -120,7 +120,7 @@ The adapter now normalizes those canonical fields only:
 - An open position for an unknown market, an invalid side, or invalid numeric
   fields raises an operational error instead of silently dropping exposure.
 
-MFP is strictly one-way/net-position mode. Hedge mode is not supported: an
+Non-unit MFP market contract sizes are parsed for position reporting, but order submission is explicitly blocked until Freqtrade's contract-to-market-unit conversion is validated end to end. The current BTC perpetual target has contract_size=1.\n\nMFP is strictly one-way/net-position mode. Hedge mode is not supported: an
 opposite-side fill reduces, closes, or flips the existing position; it cannot
 create a simultaneous long and short on the same market/account. The adapter
 therefore does not infer or emulate hedge positions. Both cross and isolated
