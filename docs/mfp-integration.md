@@ -37,6 +37,15 @@ export MFP_API_URL="https://sandbox.myfundedperpetuals.com"
 For live keys, use the `fp_live_` prefix and the live API host. Never place API
 keys in source files, config committed to Git, logs, or issue reports.
 
+Run the read-only connectivity check from the repository root:
+
+```sh
+python scripts/mfp_smoke_test.py
+```
+
+It reads API info, markets, accounts, the selected account snapshot, trading
+policy, and open positions. It never submits or changes an order.
+
 ## Safety
 
 - The client is read-only by default for mutations.
