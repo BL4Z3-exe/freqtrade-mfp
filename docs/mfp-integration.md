@@ -44,6 +44,9 @@ Still requires sandbox verification before real use:
 - Confirm actual `/v1/markets`, account, position, and order response schemas
   against a real sandbox account; the adapter accepts documented/observed field
   aliases but has not yet passed live API contract tests.
+- Only market-order submission is currently mapped. Freqtrade limit, stop,
+  take-profit, stop-loss, and other conditional order types are intentionally
+  rejected rather than sent with an incorrect MFP payload.
 - Freqtrade's full order lifecycle, stoploss/TP behavior, partial fills,
   precision/contract sizing, and challenge trading-policy enforcement.
 - Persistent live candle subscription, reconnect/backfill recovery, and rate
