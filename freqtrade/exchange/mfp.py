@@ -357,6 +357,10 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
     def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config, async_mode=True)
         self._stream_lock = asyncio.Lock()
+        # Freqtrade's Exchange shutdown probes these CCXT session attributes
+        # before awaiting close(). MFP owns its own httpx/WebSocket sessions.
+        self.session = None
+        self.socks_proxy_sessions = None
 
     async def close(self) -> None:
         if self._stream is not None:
