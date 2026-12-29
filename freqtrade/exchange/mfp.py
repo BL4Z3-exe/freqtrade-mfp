@@ -502,10 +502,18 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
 class Mfp(Exchange):
     """MyFundedPerps exchange implementation for Freqtrade."""
 
-    _supported_trading_mode_margin_pairs = [(  # futures only
-        __import__("freqtrade.enums", fromlist=["TradingMode"]).TradingMode.FUTURES,
-        __import__("freqtrade.enums", fromlist=["MarginMode"]).MarginMode.CROSS,
-    )]
+    # MFP supports one-way/net positions with either cross or isolated margin.
+    # It does not support hedge mode (simultaneous long and short per market).
+    _supported_trading_mode_margin_pairs = [
+        (
+            __import__("freqtrade.enums", fromlist=["TradingMode"]).TradingMode.FUTURES,
+            margin_mode,
+        )
+        for margin_mode in (
+            __import__("freqtrade.enums", fromlist=["MarginMode"]).MarginMode.CROSS,
+            __import__("freqtrade.enums", fromlist=["MarginMode"]).MarginMode.ISOLATED,
+        )
+    ]
 
     def _init_ccxt(self, exchange_config: dict[str, Any], sync: bool,
                    ccxt_kwargs: dict[str, Any]) -> Any:
