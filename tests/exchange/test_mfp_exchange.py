@@ -218,6 +218,27 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     assert FakeStream.instances[0].history_count == 2
 
 
+def test_mfp_ordering_blocks_unverified_non_unit_contract_size():
+    import pytest
+    from freqtrade.exceptions import OperationalException
+
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "sandbox-account"
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "cme|ES",
+        "symbol": "ES/USD:USD",
+        "active": True,
+        "info": {"contract_size": 50},
+    }
+    surface.market = lambda symbol: market
+    with pytest.raises(OperationalException, match="non-unit contract sizing"):
+        surface.create_order("ES/USD:USD", "market", "buy", 2, params={})
+
+
 def test_reduce_only_close_uses_the_single_net_position():
     class FakeClient:
         allow_order_submission = True
