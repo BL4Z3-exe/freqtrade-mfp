@@ -74,3 +74,57 @@ def test_unknown_api_key_prefix_is_rejected():
     with patch("freqtrade.exchange.mfp_client.httpx.Client"):
         with pytest.raises(ValueError, match="Unrecognized MFP API key prefix"):
             MyFundedPerpsClient(api_key="not-an-mfp-key")
+
+
+
+def test_create_order_uses_fresh_quote_midpoint_not_caller_price():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _response({"data": {"bid": 49999, "ask": 50001, "mid": 50000}}),
+            _response({"data": {"id": "order-1"}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        result = client.create_order(
+            market_id="binance|BTCUSDT",
+            side="buy",
+            size=0.001,
+            expected_price=123,
+            leverage=2,
+        )
+        assert result == {"data": {"id": "order-1"}}
+        quote_call, order_call = transport.request.call_args_list
+        assert quote_call.args[:2] == (
+            "GET",
+            "/v1/markets/binance%7CBTCUSDT/quote",
+        )
+        assert order_call.args[:2] == ("POST", "/v1/orders")
+        assert order_call.kwargs["json"]["expected_price"] == 50000
+        client.close()
+
+
+def test_create_order_refuses_quote_without_midpoint():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"bid": 49999}})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+        with pytest.raises(MyFundedPerpsAPIError, match="midpoint"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=50000,
+                leverage=2,
+            )
+        assert transport.request.call_count == 1
+        client.close()
