@@ -321,6 +321,13 @@ class _MfpCcxtSurface:
             )
         market = self.market(symbol)
         params = params or {}
+        market_contract_size = float(market.get("info", {}).get("contract_size") or 1)
+        if market_contract_size != 1:
+            raise OperationalException(
+                f"MFP market {symbol} uses contract_size={market_contract_size}; "
+                "non-unit contract sizing is not enabled until Freqtrade order "
+                "amount conversion is validated end to end."
+            )
         if type.lower() != "market":
             raise OperationalException(
                 f"MFP adapter currently supports market orders only; {type!r} is not mapped."
@@ -360,8 +367,6 @@ class _MfpCcxtSurface:
             )
             if not math.isfinite(close_size) or close_size <= 0:
                 raise OperationalException("MFP reduce-only size must be finite and positive.")
-            if contract_size != 1:
-                close_size *= contract_size
             if position_size and close_size > position_size:
                 raise OperationalException(
                     f"Requested MFP close size {close_size} exceeds open position size {position_size}."
