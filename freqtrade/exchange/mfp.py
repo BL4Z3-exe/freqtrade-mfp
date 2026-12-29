@@ -375,6 +375,8 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
 
     async def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
                           limit: int | None = None, params: dict | None = None) -> list[list]:
+        # Serialize socket creation; all subsequent history requests multiplex
+        # over this same connection on Freqtrade's async loop.
         await self.load_markets()
         market = self.market(symbol)
         async with self._stream_lock:
