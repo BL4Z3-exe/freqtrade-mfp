@@ -482,6 +482,38 @@ def test_mfp_position_does_not_silently_drop_unknown_market():
         surface.fetch_positions()
 
 
+def test_cancel_order_keeps_queued_mfp_cancellation_working():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "cancel_order": lambda self, order_id: {
+                "data": {"id": order_id, "canceled": True, "queued": True}
+            }
+        },
+    )()
+    result = surface.cancel_order("order-queued")
+    assert result["id"] == "order-queued"
+    assert result["status"] == "open"
+    assert result["info"]["queued"] is True
+
+
+def test_cancel_order_maps_confirmed_mfp_cancellation():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "cancel_order": lambda self, order_id: {
+                "data": {"id": order_id, "canceled": True, "queued": False}
+            }
+        },
+    )()
+    result = surface.cancel_order("order-canceled")
+    assert result["status"] == "canceled"
+
+
 def test_mfp_order_normalization_uses_canonical_partial_fill_fields():
     order = _MfpCcxtSurface._normalize_order(
         {
