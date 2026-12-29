@@ -77,7 +77,8 @@ def test_unknown_api_key_prefix_is_rejected():
 
 
 
-def test_create_order_uses_fresh_quote_midpoint_not_caller_price():
+@pytest.mark.parametrize("expected_price", [123, None])
+def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price):
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
         transport.request.side_effect = [
@@ -93,7 +94,7 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price():
             market_id="binance|BTCUSDT",
             side="buy",
             size=0.001,
-            expected_price=123,
+            expected_price=expected_price,
             leverage=2,
         )
         assert result == {"data": {"id": "order-1"}}
