@@ -250,3 +250,25 @@ they are not a substitute for a sandbox response capture.
 - https://docs.myfundedperpetuals.com/account-streaming
 - https://docs.myfundedperpetuals.com/market-streaming
 - https://docs.myfundedperpetuals.com/api-reference
+
+
+## Authenticated sandbox position verification
+
+The manual `GitPro MFP validation` workflow has a read-only sandbox check.
+Before running it, add these repository Actions secrets under
+**Settings → Secrets and variables → Actions → New repository secret**:
+
+- `MFP_SANDBOX_API_KEY`: an MFP sandbox API key beginning with `fp_test_`.
+- `MFP_SANDBOX_ACCOUNT_ID`: the sandbox challenge account ID visible to that key.
+
+Then open **Actions → GitPro MFP validation → Run workflow** on branch
+`gitpro-mfp`. The workflow calls only `GET /v1/accounts` and
+`GET /v1/positions` for the configured account. It prints the returned
+position IDs, market IDs, side, size, entry price, leverage, margin mode and
+status, while never printing the API key. It fails if there is no open position
+to inspect, if required canonical fields are missing, if size/side is invalid,
+or if duplicate same-market positions appear. No order, close, cancel, or other
+write request is made.
+
+A successful workflow run is the required evidence of a real authenticated
+sandbox position response. The mocked unit tests are not a substitute.
