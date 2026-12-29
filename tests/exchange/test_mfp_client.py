@@ -164,7 +164,10 @@ def test_api_error_preserves_recovery_metadata_and_retry_after():
             headers={"Retry-After": "30"},
             request=request,
         )
-        client = MyFundedPerpsClient(api_key="fp_test_example")
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+        )
         with pytest.raises(MyFundedPerpsAPIError) as exc:
             client.get_orders()
         assert exc.value.status_code == 429
