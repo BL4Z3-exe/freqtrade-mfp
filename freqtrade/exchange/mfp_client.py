@@ -1,0 +1,201 @@
+"""MyFundedPerps public REST API client.
+
+This module is the transport foundation for the GitPro MFP exchange adapter.
+It intentionally does not place orders unless allow_order_submission=True is
+passed explicitly. Use an fp_test_ key and the sandbox host during development.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+from uuid import uuid4
+
+import httpx
+
+
+LIVE_API_URL = "https://developers.myfundedperpetuals.com"
+SANDBOX_API_URL = "https://sandbox.myfundedperpetuals.com"
+
+
+class MyFundedPerpsAPIError(Exception):
+    """Raised when the MyFundedPerps API returns an error."""
+
+
+class MyFundedPerpsClient:
+    """Small synchronous client for the documented MyFundedPerps v1 REST API."""
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        account_id: str | None = None,
+        base_url: str | None = None,
+        timeout: float = 15.0,
+        allow_order_submission: bool = False,
+    ) -> None:
+        self.api_key = api_key or os.getenv("MFP_API_KEY")
+        if not self.api_key:
+            raise ValueError("Set MFP_API_KEY or pass api_key.")
+
+        inferred_url = SANDBOX_API_URL if self.api_key.startswith("fp_test_") else LIVE_API_URL
+        self.base_url = (base_url or os.getenv("MFP_API_URL") or inferred_url).rstrip("/")
+        self.account_id = account_id or os.getenv("MFP_ACCOUNT_ID")
+        self.allow_order_submission = allow_order_submission
+        self._client = httpx.Client(
+            base_url=self.base_url,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": "GitPro-Freqtrade-MFP/0.1",
+            },
+            timeout=timeout,
+        )
+
+    def close(self) -> None:
+        """Close the underlying HTTP connection pool."""
+        self._client.close()
+
+    def __enter__(self) -> MyFundedPerpsClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        headers = {}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+
+        try:
+            response = self._client.request(
+                method, path, params=params, json=payload, headers=headers
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            detail = exc.response.text[:1000]
+            raise MyFundedPerpsAPIError(
+                f"MFP API {exc.response.status_code} for {path}: {detail}"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise MyFundedPerpsAPIError(f"MFP transport error for {path}: {exc}") from exc
+
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise MyFundedPerpsAPIError(f"MFP returned non-JSON data for {path}") from exc
+
+    def get_api_info(self) -> Any:
+        """Return public API metadata."""
+        return self._request("GET", "/v1")
+
+    def get_markets(self) -> Any:
+        """Return the currently tradable market catalogue."""
+        return self._request("GET", "/v1/markets")
+
+    def get_accounts(self) -> Any:
+        """List challenge accounts visible to this API key."""
+        return self._request("GET", "/v1/accounts")
+
+    def get_account(self, account_id: str | None = None) -> Any:
+        """Get one account and its current risk snapshot."""
+        target = account_id or self.account_id
+        if not target:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        return self._request("GET", f"/v1/accounts/{target}")
+
+    def get_positions(self, account_id: str | None = None) -> Any:
+        """List open positions for an account."""
+        target = account_id or self.account_id
+        if not target:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        return self._request("GET", "/v1/positions", params={"account_id": target})
+
+    def get_quote(
+        self, market_id: str, side: str, size: float
+    ) -> Any:
+        """Get an authoritative executable quote for a market and order size."""
+        if side not in {"buy", "sell"}:
+            raise ValueError("side must be 'buy' or 'sell'.")
+        return self._request(
+            "GET",
+            f"/v1/markets/{market_id.replace('|', '%7C')}/quote",
+            params={"side": side, "size": size},
+        )
+
+    def get_orders(
+        self,
+        account_id: str | None = None,
+        client_order_id: str | None = None,
+    ) -> Any:
+        """List recent orders or recover an order by client_order_id."""
+        target = account_id or self.account_id
+        params: dict[str, Any] = {}
+        if target:
+            params["account_id"] = target
+        if client_order_id:
+            params["client_order_id"] = client_order_id
+        return self._request("GET", "/v1/orders", params=params)
+
+    def create_order(
+        self,
+        market_id: str,
+        side: str,
+        size: float,
+        expected_price: float,
+        leverage: float,
+        margin_mode: str = "cross",
+        order_type: str = "market",
+        client_order_id: str | None = None,
+        idempotency_key: str | None = None,
+        account_id: str | None = None,
+    ) -> Any:
+        """Submit an order only after explicit live-order opt-in.
+
+        Always obtain a fresh quote first and use its midpoint as expected_price.
+        """
+        if not self.allow_order_submission:
+            raise RuntimeError(
+                "Order submission is disabled. Initialize with "
+                "allow_order_submission=True only after sandbox validation."
+            )
+        target = account_id or self.account_id
+        if not target:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        if side not in {"buy", "sell"}:
+            raise ValueError("side must be 'buy' or 'sell'.")
+        if size <= 0 or expected_price <= 0 or leverage <= 0:
+            raise ValueError("size, expected_price, and leverage must be positive.")
+        if margin_mode not in {"cross", "isolated"}:
+            raise ValueError("margin_mode must be 'cross' or 'isolated'.")
+
+        payload: dict[str, Any] = {
+            "account_id": target,
+            "market_id": market_id,
+            "side": side,
+            "size": size,
+            "expected_price": expected_price,
+            "leverage": leverage,
+            "margin_mode": margin_mode,
+        }
+        if order_type != "market":
+            payload["type"] = order_type
+        if client_order_id:
+            payload["client_order_id"] = client_order_id
+
+        return self._request(
+            "POST",
+            "/v1/orders",
+            payload=payload,
+            idempotency_key=idempotency_key or str(uuid4()),
+        )
