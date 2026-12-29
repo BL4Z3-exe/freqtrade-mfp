@@ -20,7 +20,7 @@ Implemented:
 - Official MFP market-data WebSocket client:
   - `candles.history` for retained historical candles.
   - `candles` subscription for replay/live candle events.
-  - Authenticated connection with compression and multiplexed requests.
+  - Public connection (no API key or account credential) with compression and multiplexed requests.
   - Provider-specific market data; no silent Binance fallback.
 - OHLCV normalization, validation, closed-candle filtering, timestamp ordering,
   and same-bar update deduplication in `mfp_ohlcv.py`.
