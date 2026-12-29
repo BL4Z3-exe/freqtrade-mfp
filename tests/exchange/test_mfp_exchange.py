@@ -243,3 +243,78 @@ def test_reduce_only_close_selects_position_opposite_order_side():
     )
     assert surface.client.closed_position_id == "long-position"
     assert result["id"] == "close-1"
+
+
+def test_mfp_position_normalization_handles_documented_aliases():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "get_positions": lambda self: {
+                "data": {
+                    "positions": [
+                        {
+                            "positionId": "position-1",
+                            "market_id": "binance|BTCUSDT",
+                            "positionSide": "long",
+                            "position_size": "0.012",
+                            "average_entry_price": "65000",
+                            "mark": "65100",
+                            "unrealized_profit": "1.2",
+                            "liquidationPrice": "59000",
+                            "leverage": "5",
+                            "marginMode": "cross",
+                        }
+                    ]
+                }
+            },
+            "account_id": "sandbox-account",
+        },
+    )()
+    surface.markets = {
+        "BTC/USDT:USDT": {
+            "id": "binance|BTCUSDT",
+            "symbol": "BTC/USDT:USDT",
+            "provider": "binance",
+            "coin": "BTCUSDT",
+        }
+    }
+    surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
+    surface.symbols = list(surface.markets)
+    positions = surface.fetch_positions()
+    assert len(positions) == 1
+    position = positions[0]
+    assert position["id"] == "position-1"
+    assert position["side"] == "long"
+    assert position["contracts"] == 0.012
+    assert position["entryPrice"] == 65000
+    assert position["markPrice"] == 65100
+    assert position["unrealizedPnl"] == 1.2
+    assert position["liquidationPrice"] == 59000
+    assert position["marginMode"] == "cross"
+
+
+def test_mfp_order_normalization_handles_fill_aliases_and_iso_timestamp():
+    order = _MfpCcxtSurface._normalize_order(
+        {
+            "order_id": "ord-2",
+            "status": "partially-filled",
+            "side": "sell",
+            "order_type": "market",
+            "original_size": "0.02",
+            "executed_size": "0.005",
+            "avg_fill_price": "64000",
+            "created_at": "2026-12-29T10:00:00Z",
+            "reduce_only": True,
+        },
+        {"symbol": "BTC/USDT:USDT"},
+    )
+    assert order["id"] == "ord-2"
+    assert order["status"] == "open"
+    assert order["amount"] == 0.02
+    assert order["filled"] == 0.005
+    assert order["remaining"] == 0.015
+    assert order["average"] == "64000"
+    assert order["timestamp"] == 1798548000000
+    assert order["reduceOnly"] is True
