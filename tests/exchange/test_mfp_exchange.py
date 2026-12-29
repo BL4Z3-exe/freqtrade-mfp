@@ -166,6 +166,47 @@ def test_mfp_balance_reads_nested_risk_snapshot():
     assert balance["USD"] == {"free": 800.25, "used": 200.25, "total": 1000.5}
 
 
+def test_mfp_balance_does_not_treat_equity_as_free_when_available_is_missing():
+    import pytest
+    from freqtrade.exceptions import OperationalException
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "get_account": lambda self: {
+                "data": {
+                    "balance": "1000",
+                    "risk": {"equity": "1200", "margin_used": "200"},
+                }
+            }
+        },
+    )()
+    with pytest.raises(OperationalException, match="missing equity/balance"):
+        surface.fetch_balance()
+
+
+def test_mfp_balance_derives_free_from_realized_balance_not_equity():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "get_account": lambda self: {
+                "data": {
+                    "balance": "1000",
+                    "risk": {"equity": "1200", "margin_used": "200"},
+                }
+            }
+        },
+    )()
+    # available_balance is missing, so the only safe derivation is balance - margin_used.
+    assert surface.fetch_balance()["USD"] == {
+        "free": 800.0, "used": 200.0, "total": 1200.0
+    }
+
+
 def test_async_surface_reuses_one_market_stream(monkeypatch):
     class FakeStream:
         instances = []
