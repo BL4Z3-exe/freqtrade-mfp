@@ -308,7 +308,7 @@ class MyFundedPerpsClient:
         if not self.allow_order_submission:
             raise RuntimeError(
                 "Order submission is disabled. Initialize with "
-                "allow_order_submission=True only after sandbox validation."
+                "allow_order_submission=True only after explicit live-trading authorization and completion of the live safety checklist."
             )
         target = account_id or self.account_id
         if not target:
