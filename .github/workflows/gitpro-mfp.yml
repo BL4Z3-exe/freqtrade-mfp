@@ -47,7 +47,7 @@ jobs:
 
       - name: Run MFP tests
         run: |
-          pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py
+          pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py tests/exchange/test_mfp_sandbox_position_check.py
 
       - name: Verify authenticated sandbox positions (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
