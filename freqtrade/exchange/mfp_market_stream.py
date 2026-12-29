@@ -165,6 +165,10 @@ class MyFundedPerpsMarketStream:
             self._pending.clear()
             for queue in self._subscriptions.values():
                 queue.put_nowait({"op": "stream_error", "error": str(error)})
+        finally:
+            # The next request must be able to establish a new socket after
+            # the remote closes this one.
+            self._socket = None
 
     async def _request(
         self, method: str, payload: dict[str, Any] | None = None
