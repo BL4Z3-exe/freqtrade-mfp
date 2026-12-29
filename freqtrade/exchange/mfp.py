@@ -188,10 +188,13 @@ class _MfpCcxtSurface:
         # available_balance is based on realized balance minus reserved margin,
         # not equity (which can include unrealized PnL). Derive only from those
         # documented inputs; never assume all equity is free collateral.
-        if free is None and balance is not None and used is not None:
-            free = max(0.0, float(balance) - float(used))
-        if used is None and balance is not None and free is not None:
-            used = max(0.0, float(balance) - float(free))
+        try:
+            if free is None and balance is not None and used is not None:
+                free = max(0.0, float(balance) - float(used))
+            if used is None and balance is not None and free is not None:
+                used = max(0.0, float(balance) - float(free))
+        except (TypeError, ValueError) as exc:
+            raise OperationalException("MFP account collateral fields are not numeric.") from exc
         if total is None:
             total = balance
         if total is None or free is None or used is None:
