@@ -10,6 +10,7 @@ on:
       - "tests/exchange/test_mfp_*.py"
       - "scripts/mfp_sandbox_position_check.py"
       - "scripts/mfp_live_readonly_check.py"
+      - "scripts/mfp_live_trading_preflight.py"
       - ".github/workflows/gitpro-mfp.yml"
       - "pyproject.toml"
       - "requirements*.txt"
@@ -18,6 +19,7 @@ on:
       - "freqtrade/exchange/mfp*.py"
       - "tests/exchange/test_mfp_*.py"
       - "scripts/mfp_smoke_test.py"
+      - "scripts/mfp_live_trading_preflight.py"
       - ".github/workflows/gitpro-mfp.yml"
       - "pyproject.toml"
       - "requirements*.txt"
@@ -63,7 +65,7 @@ jobs:
         env:
           MFP_LIVE_READONLY_API_KEY: ${{ secrets.MFP_LIVE_READONLY_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
-        run: python scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py
+        run: python scripts/mfp_live_readonly_check.py
 
       - name: Verify live trading credential and preflight approved BTC test (GET only)
         if: github.event_name == 'workflow_dispatch'
@@ -75,4 +77,4 @@ jobs:
       - name: Check MFP integration for correctness
         run: |
           ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py tests/exchange/test_mfp_*.py
-          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py
+          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py
