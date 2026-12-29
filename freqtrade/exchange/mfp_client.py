@@ -109,9 +109,10 @@ class MyFundedPerpsClient:
         """Return public API metadata."""
         return self._request("GET", "/v1")
 
-    def get_markets(self) -> Any:
-        """Return the currently tradable market catalogue."""
-        return self._request("GET", "/v1/markets")
+    def get_markets(self, account_id: str | None = None) -> Any:
+        """Return the selected market catalogue and account-effective leverage."""
+        params = {"account_id": account_id or self.account_id} if (account_id or self.account_id) else None
+        return self._request("GET", "/v1/markets", params=params)
 
     def get_accounts(self) -> Any:
         """List challenge accounts visible to this API key."""
@@ -147,6 +148,7 @@ class MyFundedPerpsClient:
         self,
         account_id: str | None = None,
         client_order_id: str | None = None,
+        status: str | None = None,
     ) -> Any:
         """List recent orders or recover an order by client_order_id."""
         target = account_id or self.account_id
@@ -155,6 +157,8 @@ class MyFundedPerpsClient:
             params["account_id"] = target
         if client_order_id:
             params["client_order_id"] = client_order_id
+        if status:
+            params["status"] = status
         return self._request("GET", "/v1/orders", params=params)
 
     def get_trading_policy(self, account_id: str | None = None) -> Any:
