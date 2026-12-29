@@ -124,7 +124,8 @@ until sandbox order/exit/partial-fill tests have been completed.
 The following request and catalogue fields are explicitly shown in the official
 MFP Quickstart and are covered by mocked contract tests:
 
-- `GET /v1/markets` returns a `data` array. A market row includes
+- `GET /v1/markets?account_id=...` returns a `data` array with account-effective
+  leverage. A market row includes
   `market_id` (for example `binance|BTCUSDT`), `provider`, display
   `symbol`, stream `coin`, `tick_size`, `size_step`, `min_size`,
   `min_notional`, and `max_leverage`. The current catalogue may also include
@@ -139,8 +140,10 @@ MFP Quickstart and are covered by mocked contract tests:
   `client_order_id`, and an `Idempotency-Key` header. The market-order
   Quickstart omits `type`; MFP treats an omitted type as market.
 - `GET /v1/accounts` lists visible accounts; `GET /v1/accounts/{account_id}`
-  returns an account risk snapshot. `GET /v1/positions?account_id=...`
-  lists account positions. `GET /v1/orders?client_order_id=...` recovers a
+  returns a risk snapshot under `risk`, including `equity`,
+  `available_balance`, and `margin_used`. `GET /v1/positions?account_id=...`
+  lists account positions. `GET /v1/orders?account_id=...&status=working`
+  returns working orders; `GET /v1/orders?client_order_id=...` recovers a
   submission by its client-generated id.
 - `DELETE /v1/orders/{order_id}` cancels an order and
   `POST /v1/positions/{position_id}/close` closes/reduces a position.
