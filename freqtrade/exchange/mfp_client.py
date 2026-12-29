@@ -261,6 +261,24 @@ class MyFundedPerpsClient:
         if client_order_id:
             payload["client_order_id"] = client_order_id
 
+        # Never trust a strategy-supplied/stale expected price. MFP requires
+        # the midpoint from a fresh executable quote for this exact side and size.
+        quote_response = self.get_quote(market_id, side, size)
+        quote = quote_response.get("data", quote_response) if isinstance(
+            quote_response, dict
+        ) else quote_response
+        if not isinstance(quote, dict) or quote.get("mid") is None:
+            raise MyFundedPerpsAPIError(
+                "MFP quote response did not contain the required midpoint."
+            )
+        try:
+            quoted_mid = float(quote["mid"])
+        except (TypeError, ValueError) as exc:
+            raise MyFundedPerpsAPIError("MFP quote midpoint is not numeric.") from exc
+        if quoted_mid <= 0:
+            raise MyFundedPerpsAPIError("MFP quote midpoint must be positive.")
+        payload["expected_price"] = quoted_mid
+
         return self._request(
             "POST",
             "/v1/orders",
