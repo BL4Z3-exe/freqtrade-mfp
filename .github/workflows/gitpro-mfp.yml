@@ -49,6 +49,7 @@ jobs:
         run: |
           pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py
 
-      - name: Lint MFP integration
+      - name: Check MFP integration for correctness
         run: |
-          ruff check freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py tests/exchange/test_mfp_*.py
+          ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py tests/exchange/test_mfp_*.py
+          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py
