@@ -43,9 +43,11 @@ class _MfpCcxtSurface:
     name = "MyFundedPerps"
     version = "1"
     rateLimit = 250
+    precisionMode = 4  # CCXT TICK_SIZE
+    timeframes = {"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "2h": "2h", "4h": "4h", "8h": "8h", "12h": "12h", "1d": "1d", "3d": "3d", "1w": "1w", "1M": "1M"}
     has = {
         "fetchMarkets": True, "fetchTime": False, "fetchCurrencies": False,
-        "fetchTicker": False, "fetchTickers": False, "fetchOHLCV": True,
+        "fetchTicker": True, "fetchTickers": True, "fetchOHLCV": True,
         "fetchBalance": True, "createOrder": True, "fetchOrder": True,
         "fetchOpenOrders": True, "cancelOrder": True, "fetchPositions": True,
         "fetchTradingFees": False, "fetchOrderBook": False,
@@ -122,6 +124,28 @@ class _MfpCcxtSurface:
         if symbol not in self.markets:
             raise OperationalException(f"Unknown MFP pair: {symbol}")
         return self.markets[symbol]
+
+    def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
+        market = self.market(symbol)
+        raw_min = market.get("limits", {}).get("amount", {}).get("min") or 0.001
+        size = float(raw_min)
+        quote = _unwrap(self.client.get_quote(market["id"], "buy", size))
+        if not isinstance(quote, dict):
+            raise OperationalException("MFP quote response is invalid.")
+        bid = float(quote.get("bid") or quote.get("mid") or 0)
+        ask = float(quote.get("ask") or quote.get("mid") or 0)
+        last = float(quote.get("mid") or (bid + ask) / 2 if bid and ask else 0)
+        if not last:
+            raise OperationalException(f"MFP returned no usable quote for {symbol}.")
+        return {"symbol": symbol, "timestamp": quote.get("timestamp"),
+                "datetime": None, "high": None, "low": None, "bid": bid or None,
+                "ask": ask or None, "last": last, "close": last, "baseVolume": None,
+                "quoteVolume": None, "info": quote}
+
+    def fetch_tickers(self, symbols: list[str] | None = None, params: dict | None = None) -> dict:
+        self.load_markets()
+        selected = symbols or list(self.markets)
+        return {symbol: self.fetch_ticker(symbol, params) for symbol in selected if symbol in self.markets}
 
     def fetch_balance(self, params: dict | None = None) -> dict:
         account = _unwrap(self.client.get_account())
@@ -279,6 +303,12 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
     async def fetch_markets(self, params: dict | None = None) -> list[dict]:
         return await asyncio.to_thread(super().fetch_markets, params)
 
+    async def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
+        return await asyncio.to_thread(super().fetch_ticker, symbol, params)
+
+    async def fetch_tickers(self, symbols: list[str] | None = None, params: dict | None = None) -> dict:
+        return await asyncio.to_thread(super().fetch_tickers, symbols, params)
+
     async def fetch_balance(self, params: dict | None = None) -> dict:
         return await asyncio.to_thread(super().fetch_balance, params)
 
@@ -322,6 +352,10 @@ class Mfp(Exchange):
         if sync:
             return _MfpCcxtSurface(self._config)
         return _MfpAsyncSurface(self._config)
+
+    def _lev_prep(self, pair: str, leverage: float, side: Any, accept_fail: bool = False) -> None:
+        # MFP applies leverage atomically as part of POST /v1/orders.
+        return
 
     def close(self) -> None:
         for name in ("_api", "_api_async"):
