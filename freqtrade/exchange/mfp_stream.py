@@ -39,8 +39,16 @@ class MyFundedPerpsStream:
         self.api_key = api_key or os.getenv("MFP_API_KEY")
         if not self.api_key:
             raise ValueError("Set MFP_API_KEY or pass api_key.")
-        sandbox = self.api_key.startswith("fp_test_")
-        self.url = base_url or (SANDBOX_STREAM_URL if sandbox else LIVE_STREAM_URL)
+        is_test_key = self.api_key.startswith("fp_test_")
+        is_live_key = self.api_key.startswith("fp_live_")
+        if not (is_test_key or is_live_key):
+            raise ValueError("Unrecognized MFP API key prefix; expected fp_test_ or fp_live_.")
+        expected_url = SANDBOX_STREAM_URL if is_test_key else LIVE_STREAM_URL
+        if base_url is not None and base_url != expected_url:
+            raise ValueError(
+                f"API key environment mismatch: this key must use {expected_url}."
+            )
+        self.url = expected_url
         self.reconnect = reconnect
         self.max_backoff = max_backoff
         self._closed = False
