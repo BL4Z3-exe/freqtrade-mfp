@@ -345,7 +345,7 @@ class _MfpCcxtSurface:
         if not self.client.allow_order_submission:
             raise OperationalException(
                 "MFP order submission is locked. Set exchange.mfp_allow_order_submission=true "
-                "only after sandbox validation."
+                "only after explicit live-trading authorization and completion of the live safety checklist."
             )
         market = self.market(symbol)
         params = params or {}
