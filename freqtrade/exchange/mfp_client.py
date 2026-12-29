@@ -224,7 +224,7 @@ class MyFundedPerpsClient:
         market_id: str,
         side: str,
         size: float,
-        expected_price: float,
+        expected_price: float | None,
         leverage: float,
         margin_mode: str = "cross",
         order_type: str = "market",
@@ -246,8 +246,8 @@ class MyFundedPerpsClient:
             raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
         if side not in {"buy", "sell"}:
             raise ValueError("side must be 'buy' or 'sell'.")
-        if size <= 0 or expected_price <= 0 or leverage <= 0:
-            raise ValueError("size, expected_price, and leverage must be positive.")
+        if size <= 0 or leverage <= 0 or (expected_price is not None and expected_price <= 0):
+            raise ValueError("size and leverage must be positive; expected_price must be positive when supplied.")
         if margin_mode not in {"cross", "isolated"}:
             raise ValueError("margin_mode must be 'cross' or 'isolated'.")
 
