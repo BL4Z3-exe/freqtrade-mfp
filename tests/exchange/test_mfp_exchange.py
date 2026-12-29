@@ -178,7 +178,7 @@ def test_mfp_balance_does_not_treat_equity_as_free_when_available_is_missing():
             "get_account": lambda self: {
                 "data": {
                     "balance": "1000",
-                    "risk": {"equity": "1200", "margin_used": "200"},
+                    "risk": {"equity": "1200"},
                 }
             }
         },
