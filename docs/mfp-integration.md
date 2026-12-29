@@ -284,3 +284,6 @@ dispatches. The verifier accepts only `fp_live_` keys and calls only
 cancels orders. It discovers all accounts visible to the key unless
 `MFP_LIVE_ACCOUNT_ID` is configured as a repository variable. Do not use a
 trading-enabled key for this check; use a dedicated read-only key.
+
+
+After manually opening a test position on the live account, push a documentation-only commit to `gitpro-mfp` (or use workflow dispatch once available) to rerun the read-only position inspection. Keep the position open until the run completes.
