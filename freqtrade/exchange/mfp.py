@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 from typing import Any
 
@@ -194,56 +195,99 @@ class _MfpCcxtSurface:
                 "total": {"USD": total_f}, "info": account}
 
     def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
+        """Normalize the documented MFP one-way position schema for CCXT."""
         result = _rows(self.client.get_positions())
         self.load_markets()
         output = []
         for raw in result:
-            market_id = str(raw.get("market_id") or raw.get("marketId") or "")
+            status = str(raw.get("status") or "open").lower()
+            if status != "open":
+                continue
+
+            # These are the canonical fields in MFP's GET /v1/positions schema.
+            market_id = str(raw.get("market_id") or "")
             market = self.markets_by_id.get(market_id)
-            if not market:
-                provider, _, coin = market_id.partition("|")
-                market = next((m for m in self.markets.values()
-                               if m["provider"] == provider and m["coin"] == coin), None)
-            if not market:
-                continue
-            size_value = raw.get(
-                "size", raw.get("quantity", raw.get("contracts", raw.get("position_size", 0)))
-            )
-            size = float(size_value or 0)
-            if size == 0:
-                continue
-            raw_side = str(
-                raw.get("side") or raw.get("position_side") or raw.get("positionSide") or ""
-            ).lower()
-            side = {"buy": "long", "sell": "short", "long": "long", "short": "short"}.get(
-                raw_side, raw_side
-            )
+            if market is None:
+                raise OperationalException(
+                    f"MFP returned an open position for unknown market {market_id!r}; "
+                    "refusing to hide unmanaged exposure."
+                )
+
+            side = str(raw.get("side") or "").lower()
             if side not in {"long", "short"}:
-                # A signed quantity can identify direction when the API omits side.
-                # Positive quantities are ambiguous, so never guess and risk closing
-                # the wrong side of a hedge-mode account.
-                if size < 0:
-                    side = "short"
-                else:
-                    continue
-            def number(*keys: str, default: float = 0.0) -> float:
-                value = next((raw[key] for key in keys if raw.get(key) is not None), default)
-                return float(value or 0)
-            output.append({
-                "id": str(raw.get("id") or raw.get("position_id") or raw.get("positionId") or ""),
-                "symbol": market["symbol"], "side": side,
-                "contracts": abs(size), "contractSize": float(raw.get("contract_size", 1) or 1),
-                "entryPrice": number("entry_price", "entryPrice", "average_entry_price"),
-                "markPrice": number("mark_price", "markPrice", "mark"),
-                "unrealizedPnl": number("unrealized_pnl", "unrealizedPnl", "unrealized_profit"),
-                "leverage": number("leverage", default=1),
-                "liquidationPrice": number("liquidation_price", "liquidationPrice") or None,
-                "initialMargin": number("initial_margin", "initialMargin") or None,
-                "maintenanceMargin": number("maintenance_margin", "maintenanceMargin") or None,
-                "marginMode": raw.get("margin_mode", raw.get("marginMode")),
-                "notional": number("notional", "position_value") or None,
+                raise OperationalException(
+                    f"MFP position {raw.get('id')!r} has invalid side {side!r}; "
+                    "the documented side must be 'long' or 'short'."
+                )
+
+            try:
+                size = float(raw["size"])
+                entry_price = float(raw["entry_price"])
+                leverage = float(raw["leverage"])
+                contract_size = float(market.get("info", {}).get("contract_size") or 1)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise OperationalException(
+                    f"MFP position {raw.get('id')!r} is missing valid size, "
+                    "entry_price, leverage, or market contract_size."
+                ) from exc
+
+            if not all(map(math.isfinite, (size, entry_price, leverage, contract_size))):
+                raise OperationalException(
+                    f"MFP position {raw.get('id')!r} contains a non-finite numeric field."
+                )
+            if size <= 0 or entry_price <= 0 or leverage <= 0 or contract_size <= 0:
+                raise OperationalException(
+                    f"MFP position {raw.get('id')!r} contains a non-positive "
+                    "size, entry price, leverage, or contract size."
+                )
+
+            margin_mode = str(raw.get("margin_mode") or "").lower()
+            if margin_mode not in {"cross", "isolated"}:
+                raise OperationalException(
+                    f"MFP position {raw.get('id')!r} has unsupported margin_mode "
+                    f"{margin_mode!r}."
+                )
+
+            liquidation_price = raw.get("liquidation_price")
+            if liquidation_price is not None:
+                try:
+                    liquidation_price = float(liquidation_price)
+                except (TypeError, ValueError) as exc:
+                    raise OperationalException(
+                        f"MFP position {raw.get('id')!r} has invalid liquidation_price."
+                    ) from exc
+                if not math.isfinite(liquidation_price) or liquidation_price <= 0:
+                    raise OperationalException(
+                        f"MFP position {raw.get('id')!r} has invalid liquidation_price."
+                    )
+
+            # MFP size is expressed in market quantity units. CCXT's contracts
+            # field counts contracts, with contractSize carrying the multiplier.
+            contracts = size / contract_size
+            position = {
+                "id": str(raw.get("id") or ""),
+                "symbol": market["symbol"],
+                "side": side,
+                "contracts": contracts,
+                "contractSize": contract_size,
+                "entryPrice": entry_price,
+                # MFP's documented position response has no mark or unrealized
+                # PnL field. Do not fabricate zeroes; those values are unavailable.
+                "markPrice": None,
+                "unrealizedPnl": None,
+                "leverage": leverage,
+                "liquidationPrice": liquidation_price,
+                "initialMargin": None,
+                "maintenanceMargin": None,
+                "marginMode": margin_mode,
+                "notional": None,
+                "timestamp": raw.get("opened_at"),
                 "info": raw,
-            })
+            }
+            if not position["id"]:
+                raise OperationalException("MFP returned an open position without an id.")
+            output.append(position)
+
         return [p for p in output if symbols is None or p["symbol"] in symbols]
 
     def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
