@@ -388,6 +388,7 @@ class _MfpCcxtSurface:
                 margin_mode=str(params.get("marginMode", "cross")),
                 order_type=type.lower(), account_id=account,
                 client_order_id=params.get("clientOrderId"),
+                idempotency_key=params.get("idempotencyKey"),
             ))
         if not isinstance(response, dict):
             raise OperationalException("MFP create-order response is invalid.")
