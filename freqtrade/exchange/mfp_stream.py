@@ -72,6 +72,10 @@ class MyFundedPerpsStream:
                         yield frame
                 if not self.reconnect:
                     return
+                # A clean server-side close must not create a tight reconnect loop.
+                delay = min(self.max_backoff, 2**attempt) + random.uniform(0, 0.5)
+                attempt += 1
+                await asyncio.sleep(delay)
             except (ConnectionClosed, WebSocketException, OSError) as exc:
                 if not self.reconnect or self._closed:
                     raise
