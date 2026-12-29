@@ -12,9 +12,12 @@ Implemented:
   orders, and effective trading-policy reads.
 - Guarded market-order submission, order cancellation/modification, and
   position close methods. All mutations are disabled by default.
+- When order submission is explicitly enabled, the client fetches a fresh
+  execution quote for the exact market, side, and size, then uses the returned
+  midpoint as `expected_price`; it rejects missing or invalid midpoints.
 - Account WebSocket consumer with reconnect/backoff and heartbeat filtering.
-- Basic unit tests for host selection, quote routing, and the default execution
-  lock.
+- Unit tests for host selection, quote routing, the default execution lock,
+  and fresh-quote enforcement before order submission.
 
 Not yet implemented:
 - Freqtrade `Exchange` subclass and resolver/config integration.
