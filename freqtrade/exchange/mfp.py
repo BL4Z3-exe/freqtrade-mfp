@@ -351,12 +351,17 @@ class _MfpCcxtSurface:
             if not position or position.get("side") != closing_side or not position.get("id"):
                 raise OperationalException(f"No MFP {closing_side} position is available to reduce for {symbol}.")
             close_size = float(amount)
-            position_size = float(position.get("info", {}).get("size") or
-                                   position.get("contracts") or 0)
+            contract_size = float(position.get("contractSize") or 1)
+            raw_position_size = position.get("info", {}).get("size")
+            position_size = (
+                float(raw_position_size)
+                if raw_position_size is not None
+                else float(position.get("contracts") or 0) * contract_size
+            )
             if not math.isfinite(close_size) or close_size <= 0:
                 raise OperationalException("MFP reduce-only size must be finite and positive.")
-            if position.get("contractSize", 1) != 1:
-                close_size *= float(position["contractSize"])
+            if contract_size != 1:
+                close_size *= contract_size
             if position_size and close_size > position_size:
                 raise OperationalException(
                     f"Requested MFP close size {close_size} exceeds open position size {position_size}."
