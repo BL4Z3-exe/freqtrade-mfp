@@ -464,6 +464,26 @@ def test_mfp_position_rejects_non_positive_size():
         surface.fetch_positions()
 
 
+def test_mfp_position_rejects_duplicate_market_rows():
+    import pytest
+    from freqtrade.exceptions import OperationalException
+
+    position = {
+        "id": "position-duplicate",
+        "market_id": "binance|BTCUSDT",
+        "side": "long",
+        "size": "0.01",
+        "entry_price": "65000",
+        "leverage": "5",
+        "margin_mode": "cross",
+        "status": "open",
+    }
+    surface = _position_surface(position)
+    surface.client.get_positions = lambda: {"data": [position, {**position, "id": "position-duplicate-2"}]}
+    with pytest.raises(OperationalException, match="duplicate open positions"):
+        surface.fetch_positions()
+
+
 def test_mfp_position_does_not_silently_drop_unknown_market():
     from freqtrade.exceptions import OperationalException
     import pytest
