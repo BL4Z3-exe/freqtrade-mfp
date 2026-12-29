@@ -1,6 +1,7 @@
 name: GitPro MFP validation
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - gitpro-*
