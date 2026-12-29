@@ -41,9 +41,10 @@ Implemented in the initial adapter:
   `exchange.mfp_allow_order_submission: true` setting. The default is false.
 
 Still requires sandbox verification before real use:
-- Confirm actual `/v1/markets`, account, position, and order response schemas
-  against a real sandbox account; the adapter accepts documented/observed field
-  aliases but has not yet passed live API contract tests.
+- Confirm actual `/v1/markets`, account, and order response schemas
+  against a real sandbox account. The canonical open-position schema is now
+  matched to the official REST reference and covered by fixture tests, but it
+  has not yet been verified against a real sandbox response.
 - Only market-order submission is currently mapped. Freqtrade limit, stop,
   take-profit, stop-loss, and other conditional order types are intentionally
   rejected rather than sent with an incorrect MFP payload.
@@ -52,6 +53,40 @@ Still requires sandbox verification before real use:
 - Persistent live candle subscription, reconnect/backfill recovery, and rate
   limit coordination (history currently uses one-shot stream requests).
 - Android/Termux dependency and runtime validation.
+
+## Verified MFP position contract and position mode
+
+The official REST reference for `GET /v1/positions` and
+`GET /v1/positions/{position_id}` defines the canonical position fields:
+`id`, `account_id`, `market_id`, `provider`, `symbol`, `coin`,
+`side`, `size`, `entry_price`, `leverage`, `margin_mode`,
+`isolated_margin_extra`, `status`, `opened_at`, and
+`liquidation_price`, with close-history fields on closed positions.
+
+The adapter now normalizes those canonical fields only:
+- `side` must be exactly `long` or `short`; it is never inferred from
+  positive size or order direction.
+- `size` must be finite and positive. It is the MFP market quantity.
+- `contract_size` comes from the matched market catalogue row. The CCXT
+  position exposes `contracts = size / contract_size` and carries
+  `contractSize` separately.
+- `entry_price`, `leverage`, `margin_mode`, and the optional
+  `liquidation_price` are validated before a position is exposed.
+- The documented position response does not include mark price or
+  unrealized PnL. The adapter returns `None` for those fields rather than
+  inventing zero values.
+- An open position for an unknown market, an invalid side, or invalid numeric
+  fields raises an operational error instead of silently dropping exposure.
+
+MFP is strictly one-way/net-position mode. Hedge mode is not supported: an
+opposite-side fill reduces, closes, or flips the existing position; it cannot
+create a simultaneous long and short on the same market/account. The adapter
+therefore does not infer or emulate hedge positions. Both cross and isolated
+margin are supported, as each open position reports its own `margin_mode`.
+
+Open positions are returned as a complete bounded set; closed positions use
+cursor pagination. The adapter currently consumes only the default open
+position view.
 
 ## MFP market-data source
 
