@@ -218,14 +218,16 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     assert FakeStream.instances[0].history_count == 2
 
 
-def test_reduce_only_close_selects_position_opposite_order_side():
+def test_reduce_only_close_uses_the_single_net_position():
     class FakeClient:
         allow_order_submission = True
         account_id = "sandbox-account"
         closed_position_id = None
+        closed_size = None
 
         def close_position(self, position_id, size=None):
             self.closed_position_id = position_id
+            self.closed_size = size
             return {"id": "close-1", "status": "filled", "size": size, "side": "sell"}
 
     surface = object.__new__(_MfpCcxtSurface)
@@ -233,8 +235,14 @@ def test_reduce_only_close_selects_position_opposite_order_side():
     market = {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT", "active": True}
     surface.market = lambda symbol: market
     surface.fetch_positions = lambda symbols: [
-        {"id": "short-position", "symbol": "BTC/USDT:USDT", "side": "short"},
-        {"id": "long-position", "symbol": "BTC/USDT:USDT", "side": "long"},
+        {
+            "id": "long-position",
+            "symbol": "BTC/USDT:USDT",
+            "side": "long",
+            "contracts": 0.01,
+            "contractSize": 1,
+            "info": {"size": "0.01"},
+        }
     ]
 
     result = surface.create_order(
@@ -242,7 +250,34 @@ def test_reduce_only_close_selects_position_opposite_order_side():
         params={"reduceOnly": True},
     )
     assert surface.client.closed_position_id == "long-position"
+    assert surface.client.closed_size == 0.01
     assert result["id"] == "close-1"
+
+
+def test_reduce_only_close_rejects_multiple_positions_in_one_way_market():
+    import pytest
+    from freqtrade.exceptions import OperationalException
+
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "sandbox-account"
+
+        def close_position(self, *args, **kwargs):
+            raise AssertionError("Ambiguous position must never be closed.")
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT", "active": True}
+    surface.market = lambda symbol: market
+    surface.fetch_positions = lambda symbols: [
+        {"id": "position-a", "symbol": "BTC/USDT:USDT", "side": "long"},
+        {"id": "position-b", "symbol": "BTC/USDT:USDT", "side": "long"},
+    ]
+    with pytest.raises(OperationalException, match="multiple positions"):
+        surface.create_order(
+            "BTC/USDT:USDT", "market", "sell", 0.01,
+            params={"reduceOnly": True},
+        )
 
 
 def _position_surface(position, *, contract_size=1):
