@@ -5,7 +5,7 @@ on:
     branches:
       - gitpro-*
     paths:
-      - "freqtrade/exchange/mfp_*.py"
+      - "freqtrade/exchange/mfp*.py"
       - "tests/exchange/test_mfp_*.py"
       - ".github/workflows/gitpro-mfp.yml"
       - "pyproject.toml"
@@ -45,4 +45,4 @@ jobs:
 
       - name: Run MFP tests
         run: |
-          pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py
+          pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py
