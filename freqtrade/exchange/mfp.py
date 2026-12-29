@@ -80,7 +80,7 @@ class _MfpCcxtSurface:
         if self.markets and not reload:
             return self.markets
         parsed: dict[str, dict[str, Any]] = {}
-        for raw in _rows(self.client.get_markets()):
+        for raw in _rows(self.client.get_markets(account_id=self.client.account_id)):
             provider = str(raw.get("provider") or "").lower()
             coin = str(raw.get("coin") or raw.get("symbol") or "")
             market_id = str(raw.get("market_id") or raw.get("marketId") or raw.get("id") or "")
@@ -172,16 +172,25 @@ class _MfpCcxtSurface:
         account = _unwrap(self.client.get_account())
         if not isinstance(account, dict):
             raise OperationalException("MFP account response is not an object.")
-        wallet = account.get("balance", account.get("wallet_balance", account.get("equity")))
-        free = account.get("available_margin", account.get("availableMargin", account.get("available_balance", wallet)))
-        total = account.get("equity", account.get("margin_equity", account.get("marginEquity", wallet)))
+        # The current API places the risk snapshot under the risk key.
+        risk = account.get("risk") if isinstance(account.get("risk"), dict) else {}
+        wallet = account.get("balance", account.get("wallet_balance"))
+        total = risk.get(
+            "equity",
+            account.get("equity", account.get("margin_equity", account.get("marginEquity", wallet))),
+        )
+        free = risk.get(
+            "available_balance",
+            account.get("available_balance", account.get("available_margin", account.get("availableMargin"))),
+        )
+        used = risk.get("margin_used", account.get("margin_used"))
         if wallet is None and total is None:
             raise OperationalException("MFP account response has no balance/equity fields.")
         total_f = float(total if total is not None else wallet)
         free_f = float(free if free is not None else total_f)
-        used = max(0.0, total_f - free_f)
-        return {"USD": {"free": free_f, "used": used, "total": total_f},
-                "free": {"USD": free_f}, "used": {"USD": used},
+        used_f = float(used) if used is not None else max(0.0, total_f - free_f)
+        return {"USD": {"free": free_f, "used": used_f, "total": total_f},
+                "free": {"USD": free_f}, "used": {"USD": used_f},
                 "total": {"USD": total_f}, "info": account}
 
     def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
@@ -296,7 +305,7 @@ class _MfpCcxtSurface:
 
     def fetch_open_orders(self, symbol: str | None = None, since: int | None = None,
                           limit: int | None = None, params: dict | None = None) -> list[dict]:
-        rows = _rows(self.client.get_orders())
+        rows = _rows(self.client.get_orders(account_id=self.client.account_id, status="working"))
         self.load_markets()
         result = []
         for raw in rows:
