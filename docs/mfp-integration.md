@@ -272,3 +272,15 @@ write request is made.
 
 A successful workflow run is the required evidence of a real authenticated
 sandbox position response. The mocked unit tests are not a substitute.
+
+
+## Authenticated live read-only verification
+
+For an explicitly authorized live read-only API key, add the repository Actions
+secret `MFP_LIVE_READONLY_API_KEY`. The branch workflow runs
+`scripts/mfp_live_readonly_check.py` on pushes to `gitpro-mfp` and manual
+dispatches. The verifier accepts only `fp_live_` keys and calls only
+`GET /v1/accounts` and `GET /v1/positions`; it never submits, edits, or
+cancels orders. It discovers all accounts visible to the key unless
+`MFP_LIVE_ACCOUNT_ID` is configured as a repository variable. Do not use a
+trading-enabled key for this check; use a dedicated read-only key.
