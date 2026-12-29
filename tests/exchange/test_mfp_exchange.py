@@ -115,6 +115,7 @@ def test_official_market_catalogue_flags_are_respected():
         "Client",
         (),
         {
+            "account_id": "sandbox-account",
             "get_markets": lambda self, account_id=None: {
                 "data": [
                     {
