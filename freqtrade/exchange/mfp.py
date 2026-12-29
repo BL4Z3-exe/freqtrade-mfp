@@ -430,14 +430,23 @@ class Mfp(Exchange):
         return
 
     def close(self) -> None:
-        for name in ("_api", "_api_async"):
-            api = getattr(self, name, None)
-            if api is not None:
-                try:
-                    api.client.close()
-                except Exception:
-                    logger.debug("Error closing MFP API facade.", exc_info=True)
         loop = getattr(self, "loop", None)
+        async_api = getattr(self, "_api_async", None)
+        if async_api is not None:
+            try:
+                close_coro = async_api.close()
+                if loop is not None and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(close_coro, loop).result(timeout=10)
+                else:
+                    asyncio.run(close_coro)
+            except Exception:
+                logger.debug("Error closing MFP async facade.", exc_info=True)
+        sync_api = getattr(self, "_api", None)
+        if sync_api is not None:
+            try:
+                sync_api.client.close()
+            except Exception:
+                logger.debug("Error closing MFP sync facade.", exc_info=True)
         if loop and not loop.is_closed():
             try:
                 loop.close()
