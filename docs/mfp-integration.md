@@ -119,6 +119,38 @@ until sandbox order/exit/partial-fill tests have been completed.
 - The first end-to-end test must use a sandbox key and sandbox account.
 - Never use website-private endpoints. Use only the documented public API.
 
+## Verified REST contract fields (official Quickstart, 2026-12-29)
+
+The following request and catalogue fields are explicitly shown in the official
+MFP Quickstart and are covered by mocked contract tests:
+
+- `GET /v1/markets` returns a `data` array. A market row includes
+  `market_id` (for example `binance|BTCUSDT`), `provider`, display
+  `symbol`, stream `coin`, `tick_size`, `size_step`, `min_size`,
+  `min_notional`, and `max_leverage`. The current catalogue may also include
+  `effective_max_leverage`, `trading_enabled`, and `reduce_only`.
+- Quote requests use
+  `GET /v1/markets/{market_id}/quote?side=buy|sell&size=...`; URL-encode
+  the pipe in the market id. The response includes `mid`; sized quotes also
+  include `estimated_fill_price`, `slippage_bps`, `estimated_notional`,
+  `estimated_fee`, and `fillable`.
+- `POST /v1/orders` uses `account_id`, `market_id`, `side`, `size`,
+  `expected_price`, `leverage`, `margin_mode`, optional
+  `client_order_id`, and an `Idempotency-Key` header. The market-order
+  Quickstart omits `type`; MFP treats an omitted type as market.
+- `GET /v1/accounts` lists visible accounts; `GET /v1/accounts/{account_id}`
+  returns an account risk snapshot. `GET /v1/positions?account_id=...`
+  lists account positions. `GET /v1/orders?client_order_id=...` recovers a
+  submission by its client-generated id.
+- `DELETE /v1/orders/{order_id}` cancels an order and
+  `POST /v1/positions/{position_id}/close` closes/reduces a position.
+
+The full OpenAPI 3.1 file is linked from the official API Reference. This
+repository does not yet vendor that specification, and the adapter's complete
+position/order response parsing is **not** certified against every response
+variant. The mocked tests verify request shape and documented market fields;
+they are not a substitute for a sandbox response capture.
+
 ## API contract references
 
 - https://docs.myfundedperpetuals.com/quickstart
