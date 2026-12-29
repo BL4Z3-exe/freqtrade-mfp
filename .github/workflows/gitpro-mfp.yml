@@ -9,6 +9,7 @@ on:
       - "freqtrade/exchange/mfp*.py"
       - "tests/exchange/test_mfp_*.py"
       - "scripts/mfp_sandbox_position_check.py"
+      - "scripts/mfp_live_readonly_check.py"
       - ".github/workflows/gitpro-mfp.yml"
       - "pyproject.toml"
       - "requirements*.txt"
@@ -50,14 +51,21 @@ jobs:
         run: |
           pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py tests/exchange/test_mfp_sandbox_position_check.py
 
-      - name: Verify authenticated sandbox positions (manual dispatch only)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Verify authenticated sandbox positions (opt-in)
+        if: github.event_name == 'workflow_dispatch' && vars.MFP_ENABLE_SANDBOX_CHECK == 'true'
         env:
           MFP_API_KEY: ${{ secrets.MFP_SANDBOX_API_KEY }}
           MFP_ACCOUNT_ID: ${{ secrets.MFP_SANDBOX_ACCOUNT_ID }}
         run: python scripts/mfp_sandbox_position_check.py
 
+      - name: Verify live API key using GET requests only
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MFP_LIVE_READONLY_API_KEY: ${{ secrets.MFP_LIVE_READONLY_API_KEY }}
+          MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
+        run: python scripts/mfp_live_readonly_check.py
+
       - name: Check MFP integration for correctness
         run: |
-          ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py tests/exchange/test_mfp_*.py
-          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py
+          ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py tests/exchange/test_mfp_*.py
+          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py
