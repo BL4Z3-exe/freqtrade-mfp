@@ -54,6 +54,48 @@ Still requires sandbox verification before real use:
   limit coordination (history currently uses one-shot stream requests).
 - Android/Termux dependency and runtime validation.
 
+## REST endpoint coverage audit
+
+The adapter's implemented REST calls were checked against the current official
+v1 reference:
+
+| Endpoint | Adapter use | Review result |
+|---|---|---|
+| `GET /v1` | API metadata | Implemented |
+| `GET /v1/markets` | Market catalogue and account-effective leverage | Implemented |
+| `GET /v1/markets/{market_id}/quote` | Fresh sized quote before market entry | Implemented; rejects `fillable=false` |
+| `GET /v1/accounts` | Visible accounts | Implemented |
+| `GET /v1/accounts/{account_id}` | Account and risk snapshot | Implemented |
+| `GET /v1/accounts/{account_id}/trading-policy` | Effective trading policy | Implemented |
+| `GET /v1/positions?account_id=...` | Open positions | Implemented; canonical schema validated |
+| `GET /v1/positions/{position_id}` | Direct position lookup | Client method implemented; not part of Freqtrade polling path |
+| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only close | Client method implemented; still requires sandbox lifecycle validation |
+| `GET /v1/orders` | Working orders and client-order-id recovery | Implemented; working set is bounded and complete |
+| `GET /v1/orders/{order_id}` | Direct order lookup | Implemented; avoids searching a bounded recent-order page |
+| `POST /v1/orders` | Market entry | Implemented; advanced order types remain deliberately rejected |
+| `DELETE /v1/orders/{order_id}` | Cancel working order | Client and adapter methods implemented |
+| `PATCH /v1/orders/{order_id}` | Modify working order | Client method only; not exposed through Freqtrade order management |
+
+The official order schema uses `initial_size` for original quantity,
+`filled_size` for executed quantity, `size` for the amount still left to fill
+after partial execution, `fill_price` for execution average, and
+`requested_at` for request time. The normalizer now maps those exact fields
+and treats `resting`, `pending`, `partially_filled`, and
+`cancel_requested` as working states. Direct order lookup is used for
+server-assigned IDs because recent order history is paginated/bounded.
+
+The REST client preserves the API's structured error code, recovery hint,
+request ID, details, and `Retry-After` header. It does not automatically retry
+writes: MFP requires the same idempotency key and exact payload for a retry,
+and a lost write response must be reconciled before another order is sent.
+
+Not implemented by the Freqtrade adapter: advanced limit/chase/stop/take and
+conditional orders, attached TP/SL mutation, position reversal, isolated-margin
+adjustments, fills history, TWAP/VWAP/scaled orders, bulk close/cancel,
+trader lockout, price alerts, script data, chart setup/alerts/data/drawings,
+and affiliate endpoints. These are separate MFP API capabilities, not implied
+by the currently supported exchange methods.
+
 ## Verified MFP position contract and position mode
 
 The official REST reference for `GET /v1/positions` and
