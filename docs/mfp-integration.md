@@ -31,7 +31,7 @@ Use a sandbox key first:
 ```sh
 export MFP_API_KEY="fp_test_..."
 export MFP_ACCOUNT_ID="your-sandbox-account-id"
-export MFP_API_URL="https://sandbox.myfundedperps.com"
+export MFP_API_URL="https://sandbox.myfundedperpetuals.com"
 ```
 
 For live keys, use the `fp_live_` prefix and the live API host. Never place API
