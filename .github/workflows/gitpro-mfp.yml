@@ -59,7 +59,7 @@ jobs:
         run: python scripts/mfp_sandbox_position_check.py
 
       - name: Verify live API key using GET requests only
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp')
         env:
           MFP_LIVE_READONLY_API_KEY: ${{ secrets.MFP_LIVE_READONLY_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
