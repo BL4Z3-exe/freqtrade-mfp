@@ -391,7 +391,9 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
         # Serialize socket creation; all subsequent history requests multiplex
         # over this same connection on Freqtrade's async loop.
         await self.load_markets()
-        market = self.market(symbol)
+        market = self.markets.get(symbol)
+        if market is None:
+            raise OperationalException(f"Unknown MFP pair: {symbol}")
         async with self._stream_lock:
             if self._stream is None:
                 self._stream = MyFundedPerpsMarketStream()
