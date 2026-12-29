@@ -1,8 +1,9 @@
+import asyncio
 import copy
 
 from freqtrade.exchange import Mfp
 from freqtrade.exchange.exchange import Exchange
-from freqtrade.exchange.mfp import _MfpCcxtSurface
+from freqtrade.exchange.mfp import _MfpAsyncSurface, _MfpCcxtSurface
 from freqtrade.resolvers.exchange_resolver import ExchangeResolver
 
 
@@ -163,3 +164,55 @@ def test_mfp_balance_reads_nested_risk_snapshot():
     )()
     balance = surface.fetch_balance()
     assert balance["USD"] == {"free": 800.25, "used": 200.25, "total": 1000.5}
+
+
+def test_async_surface_reuses_one_market_stream(monkeypatch):
+    class FakeStream:
+        instances = []
+
+        def __init__(self):
+            self.connect_count = 0
+            self.history_count = 0
+            self.instances.append(self)
+
+        async def connect(self):
+            self.connect_count += 1
+
+        async def history(self, provider, symbol, interval, **kwargs):
+            self.history_count += 1
+            return [{
+                "type": "candle", "provider": provider, "symbol": symbol,
+                "interval": interval, "openTime": 1_700_000_000_000,
+                "open": "100", "high": "102", "low": "99",
+                "close": "101", "volume": "2", "isFinal": True,
+            }]
+
+        async def close(self):
+            return None
+
+    surface = object.__new__(_MfpAsyncSurface)
+    surface._stream_lock = asyncio.Lock()
+    surface._stream = None
+    surface.markets = {
+        "BTC/USDT:USDT": {
+            "id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT",
+            "provider": "binance", "coin": "BTCUSDT",
+        }
+    }
+    surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
+    surface.symbols = list(surface.markets)
+    async def loaded_markets(*args, **kwargs):
+        return surface.markets
+    surface.load_markets = loaded_markets
+    monkeypatch.setattr("freqtrade.exchange.mfp.MyFundedPerpsMarketStream", FakeStream)
+
+    async def run():
+        first = await surface.fetch_ohlcv("BTC/USDT:USDT", "5m", limit=10)
+        second = await surface.fetch_ohlcv("BTC/USDT:USDT", "5m", limit=10)
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert first == second
+    assert len(FakeStream.instances) == 1
+    assert FakeStream.instances[0].connect_count == 2
+    assert FakeStream.instances[0].history_count == 2
