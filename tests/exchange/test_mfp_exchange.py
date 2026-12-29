@@ -376,6 +376,62 @@ def test_mfp_position_does_not_silently_drop_unknown_market():
         surface.fetch_positions()
 
 
+def test_mfp_order_normalization_uses_canonical_partial_fill_fields():
+    order = _MfpCcxtSurface._normalize_order(
+        {
+            "id": "ord-canonical",
+            "market_id": "binance|BTCUSDT",
+            "type": "limit",
+            "side": "buy",
+            "size": "0.015",
+            "initial_size": "0.020",
+            "filled_size": "0.005",
+            "fill_price": "64000",
+            "requested_at": 1798538400000,
+            "status": "resting",
+            "reduce_only": False,
+        },
+        {"symbol": "BTC/USDT:USDT"},
+    )
+    assert order["id"] == "ord-canonical"
+    assert order["amount"] == 0.02
+    assert order["filled"] == 0.005
+    assert order["remaining"] == 0.015
+    assert order["average"] == "64000"
+    assert order["timestamp"] == 1798538400000
+    assert order["status"] == "open"
+
+
+def test_fetch_order_uses_direct_mfp_order_endpoint():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "get_order": lambda self, order_id: {
+                "data": {
+                    "id": order_id,
+                    "market_id": "binance|BTCUSDT",
+                    "side": "buy",
+                    "status": "filled",
+                    "size": "0.01",
+                    "initial_size": "0.01",
+                    "filled_size": "0.01",
+                    "fill_price": "65000",
+                }
+            }
+        },
+    )()
+    market = {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT"}
+    surface.markets = {"BTC/USDT:USDT": market}
+    surface.markets_by_id = {"binance|BTCUSDT": market}
+    surface.symbols = list(surface.markets)
+    result = surface.fetch_order("order-123")
+    assert result["id"] == "order-123"
+    assert result["status"] == "closed"
+    assert result["filled"] == 0.01
+
+
 def test_mfp_order_normalization_handles_fill_aliases_and_iso_timestamp():
     order = _MfpCcxtSurface._normalize_order(
         {
