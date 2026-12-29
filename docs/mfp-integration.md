@@ -84,6 +84,16 @@ and treats `resting`, `pending`, `partially_filled`, and
 `cancel_requested` as working states. Direct order lookup is used for
 server-assigned IDs because recent order history is paginated/bounded.
 
+Account collateral handling uses the account's documented `risk.equity`,
+`risk.available_balance`, and `risk.margin_used` values. If available balance
+is omitted, it is derived only from realized wallet balance minus margin used;
+the adapter does not treat equity (which may include unrealized PnL) as free
+collateral. Missing collateral inputs fail closed.
+
+A DELETE cancellation response can report that cancellation is queued. Such an
+order remains normalized as working until a later direct order lookup or
+account-stream update confirms a terminal canceled state.
+
 The REST client preserves the API's structured error code, recovery hint,
 request ID, details, and `Retry-After` header. It does not automatically retry
 writes: MFP requires the same idempotency key and exact payload for a retry,
