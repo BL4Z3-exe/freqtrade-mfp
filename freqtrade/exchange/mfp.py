@@ -347,8 +347,12 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
 
     def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config, async_mode=True)
+        self._stream_lock = asyncio.Lock()
 
     async def close(self) -> None:
+        if self._stream is not None:
+            await self._stream.close()
+            self._stream = None
         self.client.close()
 
     async def load_markets(self, reload: bool = False, params: dict | None = None) -> dict:
@@ -371,7 +375,16 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
 
     async def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
                           limit: int | None = None, params: dict | None = None) -> list[list]:
-        return await asyncio.to_thread(super().fetch_ohlcv, symbol, timeframe, since, limit, params)
+        await self.load_markets()
+        market = self.market(symbol)
+        async with self._stream_lock:
+            if self._stream is None:
+                self._stream = MyFundedPerpsMarketStream()
+            await self._stream.connect()
+            stream = self._stream
+        count = min(max(int(limit or 500), 1), 1000)
+        events = await stream.history(market["provider"], market["coin"], timeframe, limit=count, start_time=since)
+        return candle_events_to_ohlcv(events, provider=market["provider"], symbol=market["coin"], interval=timeframe)
 
     async def create_order(self, *args: Any, **kwargs: Any) -> dict:
         return await asyncio.to_thread(super().create_order, *args, **kwargs)
