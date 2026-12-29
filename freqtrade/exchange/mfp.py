@@ -54,6 +54,7 @@ class _MfpCcxtSurface:
     }
     urls = {"api": {"public": "", "private": ""}}
     options: dict[str, Any] = {}
+    features: dict[str, Any] = {}
 
     def __init__(self, config: dict[str, Any], *, async_mode: bool = False) -> None:
         self.config = config
@@ -100,7 +101,8 @@ class _MfpCcxtSurface:
                     base = base or str(raw.get("symbol") or coin)
                     quote = quote or "USD"
             symbol = str(raw.get("freqtrade_symbol") or raw.get("ccxt_symbol") or f"{base}/{quote}:{quote}")
-            active = raw.get("active", raw.get("is_active", True))
+            # The official catalogue uses trading_enabled and reduce_only.
+            active = raw.get("trading_enabled", raw.get("active", raw.get("is_active", True)))
             market = {
                 "id": market_id, "symbol": symbol, "base": base, "quote": quote,
                 "settle": quote, "type": "swap", "spot": False, "margin": True,
@@ -114,6 +116,8 @@ class _MfpCcxtSurface:
                            "leverage": {"min": 1, "max": raw.get("max_leverage")}},
                 "info": raw,
                 "provider": provider, "coin": coin,
+                "reduce_only": bool(raw.get("reduce_only", False)),
+                "max_leverage": raw.get("effective_max_leverage", raw.get("max_leverage")),
             }
             parsed[symbol] = market
         if not parsed:
@@ -128,6 +132,12 @@ class _MfpCcxtSurface:
     def fetch_markets(self, params: dict | None = None) -> list[dict]:
         self.load_markets(reload=True)
         return list(self.markets.values())
+
+    def set_markets_from_exchange(self, exchange: Any) -> None:
+        """Mirror the async market catalogue as Freqtrade's Exchange expects."""
+        self.markets = exchange.markets
+        self.markets_by_id = exchange.markets_by_id
+        self.symbols = list(self.markets)
 
     def market(self, symbol: str) -> dict:
         self.load_markets()
@@ -237,6 +247,12 @@ class _MfpCcxtSurface:
         account = self.client.account_id
         if not account:
             raise OperationalException("Set MFP_ACCOUNT_ID or exchange.account_id.")
+        if not params.get("reduceOnly") and market.get("reduce_only"):
+            raise OperationalException(
+                f"MFP marks {symbol} reduce-only; opening or increasing exposure is forbidden."
+            )
+        if not params.get("reduceOnly") and not market.get("active", True):
+            raise OperationalException(f"MFP has disabled trading for {symbol}.")
         if params.get("reduceOnly"):
             positions = self.fetch_positions([symbol])
             position = next((p for p in positions if p.get("symbol") == symbol), None)
@@ -266,7 +282,9 @@ class _MfpCcxtSurface:
 
     def fetch_order(self, id: str, symbol: str | None = None,
                     params: dict | None = None) -> dict:
-        rows = _rows(self.client.get_orders(client_order_id=id))
+        # Freqtrade passes the server order id here. MFP's client_order_id query
+        # is only for recovering a submission whose response was lost.
+        rows = _rows(self.client.get_orders(account_id=self.client.account_id))
         found = next((o for o in rows if str(o.get("id") or o.get("order_id")) == str(id)
                       or str(o.get("client_order_id")) == str(id)), None)
         if found is None:
@@ -299,7 +317,8 @@ class _MfpCcxtSurface:
     def _normalize_order(raw: dict, market: dict) -> dict:
         status = str(raw.get("status") or "open").lower().replace("-", "_")
         status = {"filled": "closed", "partially_filled": "open", "working": "open",
-                  "new": "open", "cancelled": "canceled"}.get(status, status)
+                  "pending": "open", "accepted": "open", "new": "open",
+                  "cancelled": "canceled"}.get(status, status)
         amount = float(raw.get("size", raw.get("amount", 0)) or 0)
         filled = float(raw.get("filled_size", raw.get("filled", 0)) or 0)
         return {
@@ -345,12 +364,6 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
     async def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
                           limit: int | None = None, params: dict | None = None) -> list[list]:
         return await asyncio.to_thread(super().fetch_ohlcv, symbol, timeframe, since, limit, params)
-
-    async def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
-        raise OperationalException("MFP ticker endpoint is not yet mapped; use candle data.")
-
-    async def fetch_tickers(self, symbols: list[str] | None = None, params: dict | None = None) -> dict:
-        raise OperationalException("MFP ticker endpoint is not yet mapped; use candle data.")
 
     async def create_order(self, *args: Any, **kwargs: Any) -> dict:
         return await asyncio.to_thread(super().create_order, *args, **kwargs)
