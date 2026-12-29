@@ -21,6 +21,25 @@ SANDBOX_API_URL = "https://sandbox.myfundedperpetuals.com"
 class MyFundedPerpsAPIError(Exception):
     """Raised when the MyFundedPerps API returns an error."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        code: str | None = None,
+        recovery: str | None = None,
+        request_id: str | None = None,
+        details: Any = None,
+        retry_after: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.recovery = recovery
+        self.request_id = request_id
+        self.details = details
+        self.retry_after = retry_after
+
 
 class MyFundedPerpsClient:
     """Small synchronous client for the documented MyFundedPerps v1 REST API."""
@@ -91,12 +110,31 @@ class MyFundedPerpsClient:
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            detail = exc.response.text[:1000]
+            try:
+                body = exc.response.json()
+            except ValueError:
+                body = {}
+            error = body.get("error", {}) if isinstance(body, dict) else {}
+            if not isinstance(error, dict):
+                error = {}
+            message = str(error.get("message") or exc.response.text[:1000])
             raise MyFundedPerpsAPIError(
-                f"MFP API {exc.response.status_code} for {path}: {detail}"
+                f"MFP API {exc.response.status_code} for {path}: {message}",
+                status_code=exc.response.status_code,
+                code=error.get("code"),
+                recovery=error.get("recovery"),
+                request_id=error.get("request_id") or exc.response.headers.get("X-Request-Id"),
+                details=error.get("details"),
+                retry_after=exc.response.headers.get("Retry-After"),
             ) from exc
         except httpx.HTTPError as exc:
-            raise MyFundedPerpsAPIError(f"MFP transport error for {path}: {exc}") from exc
+            # A transport failure during a write has an unknown outcome. Never
+            # silently retry it with a fresh idempotency key.
+            recovery = "check_status" if method.upper() in {"POST", "PATCH", "DELETE"} else None
+            raise MyFundedPerpsAPIError(
+                f"MFP transport error for {path}: {exc}",
+                recovery=recovery,
+            ) from exc
 
         if not response.content:
             return None
@@ -248,12 +286,24 @@ class MyFundedPerpsClient:
         target = account_id or self.account_id
         if not target:
             raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        import math
+
         if side not in {"buy", "sell"}:
             raise ValueError("side must be 'buy' or 'sell'.")
-        if size <= 0 or leverage <= 0 or (expected_price is not None and expected_price <= 0):
-            raise ValueError("size and leverage must be positive; expected_price must be positive when supplied.")
+        numeric_values = [size, leverage]
+        if expected_price is not None:
+            numeric_values.append(expected_price)
+        if not all(math.isfinite(float(value)) and float(value) > 0 for value in numeric_values):
+            raise ValueError("size, leverage, and any supplied expected_price must be finite and positive.")
+        if not market_id:
+            raise ValueError("market_id is required.")
         if margin_mode not in {"cross", "isolated"}:
             raise ValueError("margin_mode must be 'cross' or 'isolated'.")
+        if client_order_id is not None and (
+            not client_order_id or len(client_order_id) > 128
+            or any(ord(char) < 33 or ord(char) > 126 for char in client_order_id)
+        ):
+            raise ValueError("client_order_id must be 1-128 printable non-space ASCII characters.")
 
         payload: dict[str, Any] = {
             "account_id": target,
@@ -278,6 +328,10 @@ class MyFundedPerpsClient:
         if not isinstance(quote, dict) or quote.get("mid") is None:
             raise MyFundedPerpsAPIError(
                 "MFP quote response did not contain the required midpoint."
+            )
+        if quote.get("fillable") is False:
+            raise MyFundedPerpsAPIError(
+                "MFP quote reports fillable=false for this size; refusing order submission."
             )
         try:
             quoted_mid = float(quote["mid"])
