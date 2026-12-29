@@ -104,6 +104,16 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price():
         )
         assert order_call.args[:2] == ("POST", "/v1/orders")
         assert order_call.kwargs["json"]["expected_price"] == 50000
+        assert order_call.kwargs["json"] == {
+            "account_id": "account-1",
+            "market_id": "binance|BTCUSDT",
+            "side": "buy",
+            "size": 0.001,
+            "expected_price": 50000,
+            "leverage": 2,
+            "margin_mode": "cross",
+        }
+        assert order_call.kwargs["headers"]["Idempotency-Key"]
         client.close()
 
 
