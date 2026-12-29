@@ -29,7 +29,7 @@ def _unwrap(value: Any) -> Any:
 def _rows(value: Any) -> list[dict[str, Any]]:
     value = _unwrap(value)
     if isinstance(value, dict):
-        for key in ("markets", "items", "results", "data"):
+        for key in ("markets", "orders", "positions", "items", "results", "data"):
             if isinstance(value.get(key), list):
                 value = value[key]
                 break
@@ -319,6 +319,7 @@ class _MfpCcxtSurface:
                     params: dict | None = None) -> dict:
         # Freqtrade passes the server order id here. MFP's client_order_id query
         # is only for recovering a submission whose response was lost.
+        self.load_markets()
         rows = _rows(self.client.get_orders(account_id=self.client.account_id))
         found = next((o for o in rows if str(o.get("id") or o.get("order_id")) == str(id)
                       or str(o.get("client_order_id")) == str(id)), None)
@@ -331,8 +332,8 @@ class _MfpCcxtSurface:
 
     def fetch_open_orders(self, symbol: str | None = None, since: int | None = None,
                           limit: int | None = None, params: dict | None = None) -> list[dict]:
-        rows = _rows(self.client.get_orders(account_id=self.client.account_id, status="working"))
         self.load_markets()
+        rows = _rows(self.client.get_orders(account_id=self.client.account_id, status="working"))
         result = []
         for raw in rows:
             status = str(raw.get("status") or "").lower()
