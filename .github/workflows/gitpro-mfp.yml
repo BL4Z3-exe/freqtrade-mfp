@@ -49,7 +49,14 @@ jobs:
         run: |
           pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py
 
+      - name: Verify authenticated sandbox positions (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MFP_API_KEY: ${{ secrets.MFP_SANDBOX_API_KEY }}
+          MFP_ACCOUNT_ID: ${{ secrets.MFP_SANDBOX_ACCOUNT_ID }}
+        run: python scripts/mfp_sandbox_position_check.py
+
       - name: Check MFP integration for correctness
         run: |
-          ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py tests/exchange/test_mfp_*.py
-          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py
+          ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py tests/exchange/test_mfp_*.py
+          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py
