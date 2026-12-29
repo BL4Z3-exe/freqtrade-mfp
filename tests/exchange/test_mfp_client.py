@@ -200,6 +200,40 @@ def test_create_order_refuses_quote_without_midpoint():
 
 
 
+def test_order_client_id_lookup_rejects_pagination_or_status():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+        )
+        with pytest.raises(ValueError, match="cannot be combined"):
+            client.get_orders(client_order_id="intent-1", status="working")
+        with pytest.raises(ValueError, match="cannot be combined"):
+            client.get_orders(client_order_id="intent-1", limit=50)
+        client.close()
+
+
+def test_quote_rejects_non_positive_size():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client"):
+        client = MyFundedPerpsClient(api_key="fp_test_example")
+        with pytest.raises(ValueError, match="finite positive quote size"):
+            client.get_quote("binance|BTCUSDT", "buy", 0)
+        client.close()
+
+
+def test_position_close_rejects_non_positive_size_before_request():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            allow_order_submission=True,
+        )
+        with pytest.raises(ValueError, match="finite and positive"):
+            client.close_position("position-1", size=0)
+        transport.request.assert_not_called()
+        client.close()
+
+
 def test_direct_order_lookup_uses_order_id_path():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
