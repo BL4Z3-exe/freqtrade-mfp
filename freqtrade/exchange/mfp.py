@@ -221,6 +221,7 @@ class _MfpCcxtSurface:
         result = _rows(self.client.get_positions())
         self.load_markets()
         output = []
+        seen_market_ids: set[str] = set()
         for raw in result:
             status = str(raw.get("status") or "open").lower()
             if status != "open":
@@ -228,6 +229,11 @@ class _MfpCcxtSurface:
 
             # These are the canonical fields in MFP's GET /v1/positions schema.
             market_id = str(raw.get("market_id") or "")
+            if market_id in seen_market_ids:
+                raise OperationalException(
+                    f"MFP returned duplicate open positions for one-way market {market_id!r}."
+                )
+            seen_market_ids.add(market_id)
             market = self.markets_by_id.get(market_id)
             if market is None:
                 raise OperationalException(
