@@ -7,7 +7,9 @@ from freqtrade.exchange.mfp_market_stream import (
 )
 
 
-def test_market_stream_requires_mfp_key():
+def test_market_stream_requires_mfp_key(monkeypatch):
+    monkeypatch.delenv("MFP_API_KEY", raising=False)
+    monkeypatch.delenv("FP_API_KEY", raising=False)
     with pytest.raises(ValueError, match="Set MFP_API_KEY"):
         MyFundedPerpsMarketStream(api_key="")
 
