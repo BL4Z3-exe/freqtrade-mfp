@@ -334,21 +334,40 @@ class _MfpCcxtSurface:
             )
         if not params.get("reduceOnly") and not market.get("active", True):
             raise OperationalException(f"MFP has disabled trading for {symbol}.")
+        if side.lower() not in {"buy", "sell"}:
+            raise OperationalException(f"Unsupported MFP order side: {side!r}.")
         if params.get("reduceOnly"):
             positions = self.fetch_positions([symbol])
-            # Close the position opposite the submitted order side. Never pick
-            # an arbitrary same-market position when hedge-mode accounts have
-            # both long and short exposure.
+            market_positions = [p for p in positions if p.get("symbol") == symbol]
+            # MFP guarantees one net position per market/account. Treat a
+            # duplicate as an API-contract violation; never guess which to close.
+            if len(market_positions) > 1:
+                raise OperationalException(
+                    f"MFP returned multiple positions for one-way market {symbol}; "
+                    "refusing an ambiguous close."
+                )
             closing_side = "long" if side.lower() == "sell" else "short"
-            position = next(
-                (p for p in positions
-                 if p.get("symbol") == symbol and p.get("side") == closing_side),
-                None,
-            )
-            if not position or not position.get("id"):
-                raise OperationalException(f"No MFP position is available to reduce for {symbol}.")
+            position = market_positions[0] if market_positions else None
+            if not position or position.get("side") != closing_side or not position.get("id"):
+                raise OperationalException(f"No MFP {closing_side} position is available to reduce for {symbol}.")
+            close_size = float(amount)
+            position_size = float(position.get("info", {}).get("size") or
+                                   position.get("contracts") or 0)
+            if not math.isfinite(close_size) or close_size <= 0:
+                raise OperationalException("MFP reduce-only size must be finite and positive.")
+            if position.get("contractSize", 1) != 1:
+                close_size *= float(position["contractSize"])
+            if position_size and close_size > position_size:
+                raise OperationalException(
+                    f"Requested MFP close size {close_size} exceeds open position size {position_size}."
+                )
+            close_kwargs = {"size": close_size}
+            if params.get("idempotencyKey"):
+                close_kwargs["idempotency_key"] = params["idempotencyKey"]
+            if params.get("clientOrderId"):
+                close_kwargs["client_order_id"] = params["clientOrderId"]
             response = _unwrap(self.client.close_position(
-                str(position["id"]), size=float(amount)
+                str(position["id"]), **close_kwargs
             ))
         else:
             # The REST client obtains one fresh sized quote and uses its
