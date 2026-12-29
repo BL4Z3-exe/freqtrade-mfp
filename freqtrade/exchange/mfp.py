@@ -209,7 +209,8 @@ class _MfpCcxtSurface:
             size = float(raw.get("size", raw.get("quantity", raw.get("contracts", 0))) or 0)
             if size == 0:
                 continue
-            side = str(raw.get("side") or "").lower()
+            raw_side = str(raw.get("side") or "").lower()
+            side = {"buy": "long", "sell": "short"}.get(raw_side, raw_side)
             output.append({
                 "id": str(raw.get("id") or raw.get("position_id") or ""),
                 "symbol": market["symbol"], "side": side,
@@ -268,7 +269,15 @@ class _MfpCcxtSurface:
             raise OperationalException(f"MFP has disabled trading for {symbol}.")
         if params.get("reduceOnly"):
             positions = self.fetch_positions([symbol])
-            position = next((p for p in positions if p.get("symbol") == symbol), None)
+            # Close the position opposite the submitted order side. Never pick
+            # an arbitrary same-market position when hedge-mode accounts have
+            # both long and short exposure.
+            closing_side = "long" if side.lower() == "sell" else "short"
+            position = next(
+                (p for p in positions
+                 if p.get("symbol") == symbol and p.get("side") == closing_side),
+                None,
+            )
             if not position or not position.get("id"):
                 raise OperationalException(f"No MFP position is available to reduce for {symbol}.")
             response = _unwrap(self.client.close_position(
