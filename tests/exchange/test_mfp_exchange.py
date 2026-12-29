@@ -245,54 +245,135 @@ def test_reduce_only_close_selects_position_opposite_order_side():
     assert result["id"] == "close-1"
 
 
-def test_mfp_position_normalization_handles_documented_aliases():
+def _position_surface(position, *, contract_size=1):
     surface = object.__new__(_MfpCcxtSurface)
     surface.client = type(
         "Client",
         (),
         {
-            "get_positions": lambda self: {
-                "data": {
-                    "positions": [
-                        {
-                            "positionId": "position-1",
-                            "market_id": "binance|BTCUSDT",
-                            "positionSide": "long",
-                            "position_size": "0.012",
-                            "average_entry_price": "65000",
-                            "mark": "65100",
-                            "unrealized_profit": "1.2",
-                            "liquidationPrice": "59000",
-                            "leverage": "5",
-                            "marginMode": "cross",
-                        }
-                    ]
-                }
-            },
+            "get_positions": lambda self: {"data": [position]},
             "account_id": "sandbox-account",
         },
     )()
-    surface.markets = {
-        "BTC/USDT:USDT": {
-            "id": "binance|BTCUSDT",
-            "symbol": "BTC/USDT:USDT",
-            "provider": "binance",
-            "coin": "BTCUSDT",
-        }
+    market = {
+        "id": "binance|BTCUSDT",
+        "symbol": "BTC/USDT:USDT",
+        "provider": "binance",
+        "coin": "BTCUSDT",
+        "info": {"contract_size": contract_size},
     }
-    surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
+    surface.markets = {"BTC/USDT:USDT": market}
+    surface.markets_by_id = {"binance|BTCUSDT": market}
     surface.symbols = list(surface.markets)
+    return surface
+
+
+def test_mfp_position_normalization_uses_canonical_rest_schema():
+    surface = _position_surface({
+        "id": "position-1",
+        "account_id": "sandbox-account",
+        "market_id": "binance|BTCUSDT",
+        "provider": "binance",
+        "symbol": "BTC",
+        "coin": "BTCUSDT",
+        "side": "long",
+        "size": "0.012",
+        "entry_price": "65000",
+        "leverage": "5",
+        "margin_mode": "cross",
+        "isolated_margin_extra": 0,
+        "status": "open",
+        "opened_at": 1798538400000,
+        "liquidation_price": "59000",
+        "size_decimals": 3,
+    })
     positions = surface.fetch_positions()
     assert len(positions) == 1
     position = positions[0]
     assert position["id"] == "position-1"
     assert position["side"] == "long"
     assert position["contracts"] == 0.012
+    assert position["contractSize"] == 1
     assert position["entryPrice"] == 65000
-    assert position["markPrice"] == 65100
-    assert position["unrealizedPnl"] == 1.2
-    assert position["liquidationPrice"] == 59000
+    assert position["leverage"] == 5
     assert position["marginMode"] == "cross"
+    assert position["liquidationPrice"] == 59000
+    assert position["timestamp"] == 1798538400000
+    # The official position schema does not return mark price or unrealized PnL.
+    assert position["markPrice"] is None
+    assert position["unrealizedPnl"] is None
+
+
+def test_mfp_position_contract_size_converts_market_units_to_contracts():
+    surface = _position_surface({
+        "id": "position-cme",
+        "market_id": "binance|BTCUSDT",
+        "side": "short",
+        "size": "100",
+        "entry_price": "6500",
+        "leverage": "2",
+        "margin_mode": "isolated",
+        "status": "open",
+        "opened_at": 1798538400000,
+    }, contract_size=50)
+    position = surface.fetch_positions()[0]
+    assert position["side"] == "short"
+    assert position["contracts"] == 2
+    assert position["contractSize"] == 50
+    assert position["marginMode"] == "isolated"
+
+
+def test_mfp_position_rejects_missing_or_unsupported_side():
+    from freqtrade.exceptions import OperationalException
+    import pytest
+
+    surface = _position_surface({
+        "id": "position-unknown-side",
+        "market_id": "binance|BTCUSDT",
+        "size": "0.01",
+        "entry_price": "65000",
+        "leverage": "5",
+        "margin_mode": "cross",
+        "status": "open",
+    })
+    with pytest.raises(OperationalException, match="invalid side"):
+        surface.fetch_positions()
+
+
+def test_mfp_position_rejects_non_positive_size():
+    from freqtrade.exceptions import OperationalException
+    import pytest
+
+    surface = _position_surface({
+        "id": "position-zero",
+        "market_id": "binance|BTCUSDT",
+        "side": "long",
+        "size": "0",
+        "entry_price": "65000",
+        "leverage": "5",
+        "margin_mode": "cross",
+        "status": "open",
+    })
+    with pytest.raises(OperationalException, match="non-positive"):
+        surface.fetch_positions()
+
+
+def test_mfp_position_does_not_silently_drop_unknown_market():
+    from freqtrade.exceptions import OperationalException
+    import pytest
+
+    surface = _position_surface({
+        "id": "position-retired-market",
+        "market_id": "bybit|BTCUSDT",
+        "side": "long",
+        "size": "0.01",
+        "entry_price": "65000",
+        "leverage": "5",
+        "margin_mode": "cross",
+        "status": "open",
+    })
+    with pytest.raises(OperationalException, match="unknown market"):
+        surface.fetch_positions()
 
 
 def test_mfp_order_normalization_handles_fill_aliases_and_iso_timestamp():
