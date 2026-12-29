@@ -161,6 +161,10 @@ class MyFundedPerpsClient:
             params["status"] = status
         return self._request("GET", "/v1/orders", params=params)
 
+    def get_order(self, order_id: str) -> Any:
+        """Fetch one order by its server-assigned MFP order id."""
+        return self._request("GET", f"/v1/orders/{order_id}")
+
     def get_trading_policy(self, account_id: str | None = None) -> Any:
         """Read the effective account trading rules before sizing or execution."""
         target = account_id or self.account_id
