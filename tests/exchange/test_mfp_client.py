@@ -143,6 +143,80 @@ def test_create_order_refuses_quote_marked_not_fillable():
         client.close()
 
 
+
+def test_create_order_recovers_ambiguous_post_by_stable_client_order_id():
+    import httpx
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        request = httpx.Request("POST", "https://developers.myfundedperpetuals.com/v1/orders")
+        transport.request.side_effect = [
+            _response({"data": {"mid": 50000, "fillable": True}}),
+            httpx.ConnectError("connection dropped after request", request=request),
+            _response({"data": [{
+                "id": "mfp-order-77",
+                "client_order_id": "gitpro-order-77",
+                "market_id": "binance|BTCUSDT",
+                "status": "working",
+                "side": "buy",
+                "size": "0.001",
+            }]}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_live_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        result = client.create_order(
+            market_id="binance|BTCUSDT",
+            side="buy",
+            size=0.001,
+            expected_price=None,
+            leverage=1,
+            client_order_id="gitpro-order-77",
+        )
+        assert result["data"]["id"] == "mfp-order-77"
+        assert transport.request.call_count == 3
+        post_call = transport.request.call_args_list[1]
+        lookup_call = transport.request.call_args_list[2]
+        assert post_call.args[0] == "POST"
+        assert post_call.kwargs["json"]["client_order_id"] == "gitpro-order-77"
+        assert lookup_call.args[:2] == ("GET", "/v1/orders")
+        assert lookup_call.kwargs["params"]["client_order_id"] == "gitpro-order-77"
+        client.close()
+
+
+def test_create_order_does_not_retry_when_ambiguous_order_cannot_be_reconciled():
+    import httpx
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        request = httpx.Request("POST", "https://developers.myfundedperpetuals.com/v1/orders")
+        transport.request.side_effect = [
+            _response({"data": {"mid": 50000, "fillable": True}}),
+            httpx.ConnectError("connection dropped after request", request=request),
+            _response({"data": []}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_live_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError, match="outcome is unknown") as exc:
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=None,
+                leverage=1,
+                client_order_id="gitpro-order-missing",
+            )
+        assert exc.value.recovery == "manual_reconciliation"
+        assert transport.request.call_count == 3
+        client.close()
+
+
 def test_api_error_preserves_recovery_metadata_and_retry_after():
     import httpx
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
