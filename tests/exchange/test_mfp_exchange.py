@@ -1,6 +1,9 @@
+import copy
+
 from freqtrade.exchange import Mfp
 from freqtrade.exchange.exchange import Exchange
 from freqtrade.exchange.mfp import _MfpCcxtSurface
+from freqtrade.resolvers.exchange_resolver import ExchangeResolver
 
 
 def test_mfp_is_exported_as_freqtrade_exchange():
@@ -46,3 +49,93 @@ def test_mfp_order_normalization_preserves_partial_fill():
     assert order["amount"] == 0.01
     assert order["filled"] == 0.004
     assert order["remaining"] == 0.006
+
+
+
+def test_real_exchange_resolver_initializes_mfp_and_syncs_markets(default_conf, mocker):
+    class FakeMfpClient:
+        instances = []
+
+        def __init__(self, **kwargs):
+            self.api_key = kwargs.get("api_key") or "fp_test_resolver"
+            self.account_id = kwargs.get("account_id") or "sandbox-account"
+            self.allow_order_submission = kwargs.get("allow_order_submission", False)
+            self.closed = False
+            self.instances.append(self)
+
+        def get_markets(self):
+            return {
+                "data": [
+                    {
+                        "market_id": "binance|BTCUSDT",
+                        "provider": "binance",
+                        "symbol": "BTC",
+                        "coin": "BTCUSDT",
+                        "tick_size": 0.01,
+                        "size_step": 0.001,
+                        "min_size": 0.001,
+                        "min_notional": 10,
+                        "max_leverage": 10,
+                        "effective_max_leverage": 5,
+                        "trading_enabled": True,
+                        "reduce_only": False,
+                    }
+                ]
+            }
+
+        def close(self):
+            self.closed = True
+
+    mocker.patch("freqtrade.exchange.mfp.MyFundedPerpsClient", FakeMfpClient)
+    config = copy.deepcopy(default_conf)
+    config["exchange"]["name"] = "mfp"
+    config["exchange"]["api_key"] = "fp_test_resolver"
+    config["exchange"]["account_id"] = "sandbox-account"
+    config["trading_mode"] = "futures"
+    config["margin_mode"] = "cross"
+
+    exchange = ExchangeResolver.load_exchange(config, validate=False)
+    try:
+        assert isinstance(exchange, Mfp)
+        assert exchange.id == "mfp"
+        exchange.reload_markets(force=True, load_leverage_tiers=False)
+        assert "BTC/USDT:USDT" in exchange.markets
+        assert exchange._api.markets == exchange._api_async.markets
+        market = exchange.markets["BTC/USDT:USDT"]
+        assert market["id"] == "binance|BTCUSDT"
+        assert market["max_leverage"] == 5
+    finally:
+        exchange.close()
+
+
+def test_official_market_catalogue_flags_are_respected():
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.config = {}
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "get_markets": lambda self: {
+                "data": [
+                    {
+                        "market_id": "binance|BTCUSDT",
+                        "provider": "binance",
+                        "symbol": "BTC",
+                        "coin": "BTCUSDT",
+                        "tick_size": 0.01,
+                        "size_step": 0.001,
+                        "min_size": 0.001,
+                        "min_notional": 10,
+                        "trading_enabled": True,
+                        "reduce_only": True,
+                    }
+                ]
+            }
+        },
+    )()
+    surface.markets = {}
+    surface.markets_by_id = {}
+    surface.symbols = []
+    market = surface.load_markets()["BTC/USDT:USDT"]
+    assert market["active"] is True
+    assert market["reduce_only"] is True
