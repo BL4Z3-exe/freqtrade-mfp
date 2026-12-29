@@ -330,7 +330,7 @@ class _MfpCcxtSurface:
                       or str(o.get("client_order_id")) == str(id)), None)
         if found is None:
             raise OperationalException(f"MFP order {id} was not found.")
-        market = self.market(symbol) if symbol else self.markets_by_id.get(str(found.get("market_id")))
+        market = self.market(symbol) if symbol else self.markets_by_id.get(str(found.get("market_id") or found.get("marketId") or ""))
         if not market:
             raise OperationalException("MFP order response has no recognized market.")
         return self._normalize_order(found, market)
