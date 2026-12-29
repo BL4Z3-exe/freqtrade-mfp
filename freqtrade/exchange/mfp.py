@@ -113,7 +113,7 @@ class _MfpCcxtSurface:
                 "limits": {"amount": {"min": raw.get("min_size", raw.get("min_amount")),
                                       "max": raw.get("max_size")},
                            "cost": {"min": raw.get("min_notional"), "max": None},
-                           "leverage": {"min": 1, "max": raw.get("max_leverage")}},
+                           "leverage": {"min": 1, "max": raw.get("effective_max_leverage", raw.get("max_leverage"))}},
                 "info": raw,
                 "provider": provider, "coin": coin,
                 "reduce_only": bool(raw.get("reduce_only", False)),
@@ -253,6 +253,10 @@ class _MfpCcxtSurface:
             )
         market = self.market(symbol)
         params = params or {}
+        if type.lower() != "market":
+            raise OperationalException(
+                f"MFP adapter currently supports market orders only; {type!r} is not mapped."
+            )
         account = self.client.account_id
         if not account:
             raise OperationalException("Set MFP_ACCOUNT_ID or exchange.account_id.")
@@ -271,16 +275,11 @@ class _MfpCcxtSurface:
                 str(position["id"]), size=float(amount)
             ))
         else:
-            # MFP requires a positive expected_price even for market orders.
-            # Obtain an executable quote here; the REST client obtains a second
-            # fresh quote immediately before POST /v1/orders.
-            quote = _unwrap(self.client.get_quote(market["id"], side.lower(), float(amount)))
-            mid = float(quote.get("mid") or 0) if isinstance(quote, dict) else 0
-            if mid <= 0:
-                raise OperationalException("MFP did not return a positive executable quote midpoint.")
+            # The REST client obtains one fresh sized quote and uses its
+            # midpoint as expected_price immediately before POST /v1/orders.
             response = _unwrap(self.client.create_order(
                 market_id=market["id"], side=side.lower(), size=float(amount),
-                expected_price=mid, leverage=float(params.get("leverage", 1)),
+                expected_price=price, leverage=float(params.get("leverage", 1)),
                 margin_mode=str(params.get("marginMode", "cross")),
                 order_type=type.lower(), account_id=account,
                 client_order_id=params.get("clientOrderId"),
