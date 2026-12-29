@@ -113,7 +113,9 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price)
             "expected_price": 50000,
             "leverage": 2,
             "margin_mode": "cross",
+            "client_order_id": order_call.kwargs["json"]["client_order_id"],
         }
+        assert order_call.kwargs["json"]["client_order_id"]
         assert order_call.kwargs["headers"]["Idempotency-Key"]
         client.close()
 
