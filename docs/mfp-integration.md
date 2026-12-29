@@ -1,0 +1,56 @@
+# GitPro: MyFundedPerps integration
+
+## Current implementation status
+
+The MFP-specific transport layer is being built separately from Freqtrade's
+CCXT exchange abstraction. Do not configure `exchange.name=mfp` yet: the
+Freqtrade order lifecycle is not wired to this client in this commit.
+
+Implemented:
+- REST authentication with environment selection from `fp_test_` / `fp_live_`.
+- Market catalogue, account, account risk snapshot, execution quote, positions,
+  orders, and effective trading-policy reads.
+- Guarded market-order submission, order cancellation/modification, and
+  position close methods. All mutations are disabled by default.
+- Account WebSocket consumer with reconnect/backoff and heartbeat filtering.
+- Basic unit tests for host selection, quote routing, and the default execution
+  lock.
+
+Not yet implemented:
+- Freqtrade `Exchange` subclass and resolver/config integration.
+- Mapping MFP market IDs (for example `binance|BTCUSDT`) to Freqtrade pairs.
+- Historical OHLCV/candle adapter and market-data WebSocket subscriptions.
+- Translation between Freqtrade order/position models and MFP response models.
+- End-to-end sandbox tests, partial-fill handling, reconnect recovery, and
+  risk-policy enforcement inside Freqtrade's entry/exit pipeline.
+
+## Environment
+
+Use a sandbox key first:
+
+```sh
+export MFP_API_KEY="fp_test_..."
+export MFP_ACCOUNT_ID="your-sandbox-account-id"
+export MFP_API_URL="https://sandbox.myfundedperps.com"
+```
+
+For live keys, use the `fp_live_` prefix and the live API host. Never place API
+keys in source files, config committed to Git, logs, or issue reports.
+
+## Safety
+
+- The client is read-only by default for mutations.
+- Do not set `allow_order_submission=True` until the adapter passes sandbox
+  integration tests.
+- Freqtrade dry-run alone is not sufficient protection if a custom adapter
+  bypasses Freqtrade's dry-run order path.
+- The first end-to-end test must use a sandbox key and sandbox account.
+- Never use the website's private/internal endpoints. Use only the documented
+  public API.
+
+## API contract references
+
+- https://docs.myfundedperpetuals.com/quickstart
+- https://docs.myfundedperpetuals.com/account-streaming
+- https://docs.myfundedperpetuals.com/market-streaming
+- https://docs.myfundedperpetuals.com/api-reference
