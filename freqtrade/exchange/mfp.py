@@ -1,0 +1,341 @@
+"""Freqtrade exchange adapter for MyFundedPerps.
+
+MFP is a REST/WebSocket venue, not a CCXT venue.  This adapter supplies the
+small CCXT-compatible surface consumed by Freqtrade's Exchange base class.
+Order mutations remain disabled unless mfp_allow_order_submission is true.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from typing import Any
+
+from freqtrade.exceptions import OperationalException
+from freqtrade.exchange.exchange import Exchange
+from freqtrade.exchange.mfp_client import MyFundedPerpsClient
+from freqtrade.exchange.mfp_ohlcv import candle_events_to_ohlcv
+from freqtrade.exchange.mfp_market_stream import MyFundedPerpsMarketStream
+
+logger = logging.getLogger(__name__)
+
+
+def _unwrap(value: Any) -> Any:
+    if isinstance(value, dict) and "data" in value:
+        return value["data"]
+    return value
+
+
+def _rows(value: Any) -> list[dict[str, Any]]:
+    value = _unwrap(value)
+    if isinstance(value, dict):
+        for key in ("markets", "items", "results", "data"):
+            if isinstance(value.get(key), list):
+                value = value[key]
+                break
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+class _MfpCcxtSurface:
+    """Minimal synchronous CCXT-shaped facade used by Freqtrade internals."""
+
+    id = "mfp"
+    name = "MyFundedPerps"
+    version = "1"
+    rateLimit = 250
+    has = {
+        "fetchMarkets": True, "fetchTime": False, "fetchCurrencies": False,
+        "fetchTicker": False, "fetchTickers": False, "fetchOHLCV": True,
+        "fetchBalance": True, "createOrder": True, "fetchOrder": True,
+        "fetchOpenOrders": True, "cancelOrder": True, "fetchPositions": True,
+        "fetchTradingFees": False, "fetchOrderBook": False,
+    }
+    urls = {"api": {"public": "", "private": ""}}
+    options: dict[str, Any] = {}
+
+    def __init__(self, config: dict[str, Any], *, async_mode: bool = False) -> None:
+        self.config = config
+        self.async_mode = async_mode
+        ex = config.get("exchange", {})
+        key = ex.get("api_key") or ex.get("key") or os.getenv("MFP_API_KEY")
+        account = ex.get("account_id") or ex.get("accountId") or os.getenv("MFP_ACCOUNT_ID")
+        enabled = bool(ex.get("mfp_allow_order_submission", False))
+        self.client = MyFundedPerpsClient(
+            api_key=key, account_id=account, allow_order_submission=enabled
+        )
+        self.markets: dict[str, dict[str, Any]] = {}
+        self.markets_by_id: dict[str, dict[str, Any]] = {}
+        self.symbols: list[str] = []
+        self._stream: MyFundedPerpsMarketStream | None = None
+        self._closed = False
+
+    def close(self) -> None:
+        self._closed = True
+        self.client.close()
+
+    def load_markets(self, reload: bool = False, params: dict | None = None) -> dict:
+        if self.markets and not reload:
+            return self.markets
+        parsed: dict[str, dict[str, Any]] = {}
+        for raw in _rows(self.client.get_markets()):
+            provider = str(raw.get("provider") or "").lower()
+            coin = str(raw.get("coin") or raw.get("symbol") or "")
+            market_id = str(raw.get("market_id") or raw.get("marketId") or raw.get("id") or "")
+            if not market_id and provider and coin:
+                market_id = f"{provider}|{coin}"
+            if not provider or not coin or not market_id:
+                continue
+            base = str(raw.get("base") or raw.get("base_currency") or coin.split("/")[0])
+            quote = str(raw.get("quote") or raw.get("quote_currency") or "USD")
+            symbol = str(raw.get("freqtrade_symbol") or raw.get("ccxt_symbol") or f"{base}/{quote}:{quote}")
+            active = raw.get("active", raw.get("is_active", True))
+            market = {
+                "id": market_id, "symbol": symbol, "base": base, "quote": quote,
+                "settle": quote, "type": "swap", "spot": False, "margin": True,
+                "swap": True, "future": False, "active": bool(active),
+                "contract": False, "linear": True, "inverse": False,
+                "precision": {"amount": raw.get("size_step", raw.get("amount_step", 0.001)),
+                              "price": raw.get("tick_size", raw.get("price_step", 0.01))},
+                "limits": {"amount": {"min": raw.get("min_size", raw.get("min_amount")),
+                                      "max": raw.get("max_size")},
+                           "cost": {"min": raw.get("min_notional"), "max": None},
+                           "leverage": {"min": 1, "max": raw.get("max_leverage")}},
+                "info": raw,
+                "provider": provider, "coin": coin,
+            }
+            parsed[symbol] = market
+        if not parsed:
+            raise OperationalException(
+                "MFP returned no usable markets. Check API access and the /v1/markets response."
+            )
+        self.markets = parsed
+        self.markets_by_id = {m["id"]: m for m in parsed.values()}
+        self.symbols = list(parsed)
+        return self.markets
+
+    def fetch_markets(self, params: dict | None = None) -> list[dict]:
+        self.load_markets(reload=True)
+        return list(self.markets.values())
+
+    def market(self, symbol: str) -> dict:
+        self.load_markets()
+        if symbol not in self.markets:
+            raise OperationalException(f"Unknown MFP pair: {symbol}")
+        return self.markets[symbol]
+
+    def fetch_balance(self, params: dict | None = None) -> dict:
+        account = _unwrap(self.client.get_account())
+        if not isinstance(account, dict):
+            raise OperationalException("MFP account response is not an object.")
+        wallet = account.get("balance", account.get("wallet_balance", account.get("equity")))
+        free = account.get("available_margin", account.get("availableMargin", account.get("available_balance", wallet)))
+        total = account.get("equity", account.get("margin_equity", account.get("marginEquity", wallet)))
+        if wallet is None and total is None:
+            raise OperationalException("MFP account response has no balance/equity fields.")
+        total_f = float(total if total is not None else wallet)
+        free_f = float(free if free is not None else total_f)
+        used = max(0.0, total_f - free_f)
+        return {"USD": {"free": free_f, "used": used, "total": total_f},
+                "free": {"USD": free_f}, "used": {"USD": used},
+                "total": {"USD": total_f}, "info": account}
+
+    def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
+        result = _rows(self.client.get_positions())
+        self.load_markets()
+        output = []
+        for raw in result:
+            market_id = str(raw.get("market_id") or raw.get("marketId") or "")
+            market = self.markets_by_id.get(market_id)
+            if not market:
+                provider, _, coin = market_id.partition("|")
+                market = next((m for m in self.markets.values()
+                               if m["provider"] == provider and m["coin"] == coin), None)
+            if not market:
+                continue
+            size = float(raw.get("size", raw.get("quantity", raw.get("contracts", 0))) or 0)
+            if size == 0:
+                continue
+            side = str(raw.get("side") or "").lower()
+            output.append({
+                "id": str(raw.get("id") or raw.get("position_id") or ""),
+                "symbol": market["symbol"], "side": side,
+                "contracts": abs(size), "contractSize": 1,
+                "entryPrice": float(raw.get("entry_price", raw.get("entryPrice", 0)) or 0),
+                "markPrice": float(raw.get("mark_price", raw.get("markPrice", 0)) or 0),
+                "unrealizedPnl": float(raw.get("unrealized_pnl", raw.get("unrealizedPnl", 0)) or 0),
+                "leverage": float(raw.get("leverage", 1) or 1),
+                "info": raw,
+            })
+        return [p for p in output if symbols is None or p["symbol"] in symbols]
+
+    def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
+                    limit: int | None = None, params: dict | None = None) -> list[list]:
+        market = self.market(symbol)
+        count = min(max(int(limit or 500), 1), 1000)
+        async def load() -> list[list]:
+            stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
+            try:
+                await stream.connect()
+                events = await stream.history(market["provider"], market["coin"], timeframe,
+                                              limit=count, start_time=since)
+                return candle_events_to_ohlcv(events, provider=market["provider"],
+                                               symbol=market["coin"], interval=timeframe)
+            finally:
+                await stream.close()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop and loop.is_running():
+            raise OperationalException("Synchronous MFP history requested from a running event loop.")
+        return asyncio.run(load())
+
+    def create_order(self, symbol: str, type: str, side: str, amount: float,
+                     price: float | None = None, params: dict | None = None) -> dict:
+        if not self.client.allow_order_submission:
+            raise OperationalException(
+                "MFP order submission is locked. Set exchange.mfp_allow_order_submission=true "
+                "only after sandbox validation."
+            )
+        market = self.market(symbol)
+        params = params or {}
+        account = self.client.account_id
+        if not account:
+            raise OperationalException("Set MFP_ACCOUNT_ID or exchange.account_id.")
+        response = _unwrap(self.client.create_order(
+            market_id=market["id"], side=side.lower(), size=float(amount),
+            expected_price=float(price or 0), leverage=float(params.get("leverage", 1)),
+            margin_mode=str(params.get("marginMode", "cross")),
+            order_type=type.lower(), account_id=account,
+            client_order_id=params.get("clientOrderId"),
+        ))
+        if not isinstance(response, dict):
+            raise OperationalException("MFP create-order response is invalid.")
+        return self._normalize_order(response, market)
+
+    def fetch_order(self, id: str, symbol: str | None = None,
+                    params: dict | None = None) -> dict:
+        rows = _rows(self.client.get_orders(client_order_id=id))
+        found = next((o for o in rows if str(o.get("id") or o.get("order_id")) == str(id)
+                      or str(o.get("client_order_id")) == str(id)), None)
+        if found is None:
+            raise OperationalException(f"MFP order {id} was not found.")
+        market = self.market(symbol) if symbol else self.markets_by_id.get(str(found.get("market_id")))
+        if not market:
+            raise OperationalException("MFP order response has no recognized market.")
+        return self._normalize_order(found, market)
+
+    def fetch_open_orders(self, symbol: str | None = None, since: int | None = None,
+                          limit: int | None = None, params: dict | None = None) -> list[dict]:
+        rows = _rows(self.client.get_orders())
+        self.load_markets()
+        result = []
+        for raw in rows:
+            status = str(raw.get("status") or "").lower()
+            if status not in {"open", "new", "working", "partially_filled", "partially-filled"}:
+                continue
+            market = self.markets_by_id.get(str(raw.get("market_id") or raw.get("marketId") or ""))
+            if market and (symbol is None or market["symbol"] == symbol):
+                result.append(self._normalize_order(raw, market))
+        return result
+
+    def cancel_order(self, id: str, symbol: str | None = None,
+                     params: dict | None = None) -> dict:
+        result = _unwrap(self.client.cancel_order(id))
+        return result if isinstance(result, dict) else {"id": id, "status": "canceled"}
+
+    @staticmethod
+    def _normalize_order(raw: dict, market: dict) -> dict:
+        status = str(raw.get("status") or "open").lower().replace("-", "_")
+        status = {"filled": "closed", "partially_filled": "open", "working": "open",
+                  "new": "open", "cancelled": "canceled"}.get(status, status)
+        amount = float(raw.get("size", raw.get("amount", 0)) or 0)
+        filled = float(raw.get("filled_size", raw.get("filled", 0)) or 0)
+        return {
+            "id": str(raw.get("id") or raw.get("order_id") or ""),
+            "clientOrderId": raw.get("client_order_id"),
+            "timestamp": raw.get("created_at_ms", raw.get("timestamp")),
+            "datetime": raw.get("created_at"),
+            "symbol": market["symbol"], "type": str(raw.get("type") or "market").lower(),
+            "side": str(raw.get("side") or "").lower(), "price": raw.get("price"),
+            "average": raw.get("average_price", raw.get("average")),
+            "amount": amount, "filled": filled, "remaining": max(0.0, amount-filled),
+            "cost": raw.get("cost"), "status": status, "fee": None, "info": raw,
+        }
+
+
+class _MfpAsyncSurface(_MfpCcxtSurface):
+    """Async facade; Freqtrade's async exchange methods await these methods."""
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        super().__init__(config, async_mode=True)
+
+    async def close(self) -> None:
+        self.client.close()
+
+    async def load_markets(self, reload: bool = False, params: dict | None = None) -> dict:
+        return await asyncio.to_thread(super().load_markets, reload, params)
+
+    async def fetch_markets(self, params: dict | None = None) -> list[dict]:
+        return await asyncio.to_thread(super().fetch_markets, params)
+
+    async def fetch_balance(self, params: dict | None = None) -> dict:
+        return await asyncio.to_thread(super().fetch_balance, params)
+
+    async def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
+        return await asyncio.to_thread(super().fetch_positions, symbols, params)
+
+    async def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
+                          limit: int | None = None, params: dict | None = None) -> list[list]:
+        return await asyncio.to_thread(super().fetch_ohlcv, symbol, timeframe, since, limit, params)
+
+    async def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
+        raise OperationalException("MFP ticker endpoint is not yet mapped; use candle data.")
+
+    async def fetch_tickers(self, symbols: list[str] | None = None, params: dict | None = None) -> dict:
+        raise OperationalException("MFP ticker endpoint is not yet mapped; use candle data.")
+
+    async def create_order(self, *args: Any, **kwargs: Any) -> dict:
+        return await asyncio.to_thread(super().create_order, *args, **kwargs)
+
+    async def fetch_order(self, *args: Any, **kwargs: Any) -> dict:
+        return await asyncio.to_thread(super().fetch_order, *args, **kwargs)
+
+    async def fetch_open_orders(self, *args: Any, **kwargs: Any) -> list[dict]:
+        return await asyncio.to_thread(super().fetch_open_orders, *args, **kwargs)
+
+    async def cancel_order(self, *args: Any, **kwargs: Any) -> dict:
+        return await asyncio.to_thread(super().cancel_order, *args, **kwargs)
+
+
+class Mfp(Exchange):
+    """MyFundedPerps exchange implementation for Freqtrade."""
+
+    _supported_trading_mode_margin_pairs = [(  # futures only
+        __import__("freqtrade.enums", fromlist=["TradingMode"]).TradingMode.FUTURES,
+        __import__("freqtrade.enums", fromlist=["MarginMode"]).MarginMode.CROSS,
+    )]
+
+    def _init_ccxt(self, exchange_config: dict[str, Any], sync: bool,
+                   ccxt_kwargs: dict[str, Any]) -> Any:
+        # Bypass CCXT's exchange registry: MFP is not a CCXT venue.
+        if sync:
+            return _MfpCcxtSurface(self._config)
+        return _MfpAsyncSurface(self._config)
+
+    def close(self) -> None:
+        for name in ("_api", "_api_async"):
+            api = getattr(self, name, None)
+            if api is not None:
+                try:
+                    result = api.close()
+                    if asyncio.iscoroutine(result):
+                        result.close()
+                except Exception:
+                    logger.debug("Error closing MFP API facade.", exc_info=True)
+        loop = getattr(self, "loop", None)
+        if loop and not loop.is_closed():
+            try:
+                loop.close()
+            except Exception:
+                pass
