@@ -118,6 +118,64 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price)
         client.close()
 
 
+def test_create_order_refuses_quote_marked_not_fillable():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({
+            "data": {"mid": 50000, "fillable": False}
+        })
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+        with pytest.raises(MyFundedPerpsAPIError, match="fillable=false"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=50000,
+                leverage=2,
+            )
+        assert transport.request.call_count == 1
+        client.close()
+
+
+def test_api_error_preserves_recovery_metadata_and_retry_after():
+    import httpx
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        request = httpx.Request("GET", "https://sandbox.myfundedperpetuals.com/v1/orders")
+        transport.request.return_value = httpx.Response(
+            429,
+            json={
+                "error": {
+                    "code": "rate_limited",
+                    "message": "Wait before retrying.",
+                    "recovery": "retry_later",
+                    "request_id": "req-123",
+                    "details": [{"field": "query", "issue": "too many requests"}],
+                }
+            },
+            headers={"Retry-After": "30"},
+            request=request,
+        )
+        client = MyFundedPerpsClient(api_key="fp_test_example")
+        with pytest.raises(MyFundedPerpsAPIError) as exc:
+            client.get_orders()
+        assert exc.value.status_code == 429
+        assert exc.value.code == "rate_limited"
+        assert exc.value.recovery == "retry_later"
+        assert exc.value.request_id == "req-123"
+        assert exc.value.retry_after == "30"
+        assert exc.value.details[0]["field"] == "query"
+        client.close()
+
+
 def test_create_order_refuses_quote_without_midpoint():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
