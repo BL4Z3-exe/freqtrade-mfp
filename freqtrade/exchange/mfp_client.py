@@ -7,6 +7,7 @@ passed explicitly. Use an fp_test_ key and the sandbox host during development.
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any
 from uuid import uuid4
@@ -102,6 +103,11 @@ class MyFundedPerpsClient:
     ) -> Any:
         headers = {}
         if idempotency_key:
+            if (
+                not 1 <= len(idempotency_key) <= 128
+                or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key)
+            ):
+                raise ValueError("Idempotency-Key must be 1-128 printable non-space ASCII characters.")
             headers["Idempotency-Key"] = idempotency_key
 
         try:
@@ -176,6 +182,8 @@ class MyFundedPerpsClient:
         """Get an authoritative executable quote for a market and order size."""
         if side not in {"buy", "sell"}:
             raise ValueError("side must be 'buy' or 'sell'.")
+        if not market_id or not math.isfinite(float(size)) or float(size) <= 0:
+            raise ValueError("market_id and a finite positive quote size are required.")
         return self._request(
             "GET",
             f"/v1/markets/{market_id.replace('|', '%7C')}/quote",
@@ -187,9 +195,19 @@ class MyFundedPerpsClient:
         account_id: str | None = None,
         client_order_id: str | None = None,
         status: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
     ) -> Any:
         """List recent orders or recover an order by client_order_id."""
         target = account_id or self.account_id
+        if not target and not client_order_id:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id/client_order_id.")
+        if client_order_id and (status is not None or limit is not None or cursor is not None):
+            raise ValueError(
+                "MFP client_order_id lookup cannot be combined with status, limit, or cursor."
+            )
+        if limit is not None and not 1 <= int(limit) <= 100:
+            raise ValueError("MFP order page limit must be between 1 and 100.")
         params: dict[str, Any] = {}
         if target:
             params["account_id"] = target
@@ -197,6 +215,10 @@ class MyFundedPerpsClient:
             params["client_order_id"] = client_order_id
         if status:
             params["status"] = status
+        if limit is not None:
+            params["limit"] = int(limit)
+        if cursor:
+            params["cursor"] = cursor
         return self._request("GET", "/v1/orders", params=params)
 
     def get_order(self, order_id: str) -> Any:
@@ -224,6 +246,8 @@ class MyFundedPerpsClient:
         """Submit a reduce-only position close; disabled unless trading is opted in."""
         if not self.allow_order_submission:
             raise RuntimeError("Position changes are disabled until explicitly enabled.")
+        if size is not None and (not math.isfinite(float(size)) or float(size) <= 0):
+            raise ValueError("Position close size must be finite and positive.")
         payload = {"size": size} if size is not None else {}
         if client_order_id:
             payload["client_order_id"] = client_order_id
