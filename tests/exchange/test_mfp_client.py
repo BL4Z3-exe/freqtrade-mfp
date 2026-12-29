@@ -138,3 +138,35 @@ def test_create_order_refuses_quote_without_midpoint():
             )
         assert transport.request.call_count == 1
         client.close()
+
+
+
+def test_markets_request_includes_account_for_effective_leverage():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": []})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example", account_id="sandbox-account"
+        )
+        client.get_markets()
+        args, kwargs = transport.request.call_args
+        assert args[:2] == ("GET", "/v1/markets")
+        assert kwargs["params"] == {"account_id": "sandbox-account"}
+        client.close()
+
+
+def test_orders_request_supports_working_status_filter():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": []})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example", account_id="sandbox-account"
+        )
+        client.get_orders(status="working")
+        args, kwargs = transport.request.call_args
+        assert args[:2] == ("GET", "/v1/orders")
+        assert kwargs["params"] == {
+            "account_id": "sandbox-account",
+            "status": "working",
+        }
+        client.close()
