@@ -20,12 +20,16 @@ Implemented:
   - `candles` subscription for replay/live candle events.
   - Authenticated connection with compression and multiplexed requests.
   - Provider-specific market data; no silent Binance fallback.
+- OHLCV normalization, validation, closed-candle filtering, timestamp ordering,
+  and same-bar update deduplication in `mfp_ohlcv.py`.
 - Market-data events expose decimal-string OHLCV values and millisecond
   timestamps; consumers must preserve precision and convert timestamps
   correctly.
 
 Not yet implemented:
-- Freqtrade `Exchange` subclass and resolver/config integration.
+- Freqtrade `Exchange` subclass and resolver/config integration. This is the
+  major remaining blocker: the base class assumes a CCXT exchange implementation,
+  while MFP exposes a REST + WebSocket API.
 - Mapping MFP market catalogue entries (provider + coin) to Freqtrade pairs.
 - Freqtrade OHLCV cache/backfill and candle normalization using the new stream.
 - Translation between Freqtrade order/position models and MFP response models.
