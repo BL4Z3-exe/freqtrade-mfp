@@ -447,7 +447,17 @@ class _MfpCcxtSurface:
     def cancel_order(self, id: str, symbol: str | None = None,
                      params: dict | None = None) -> dict:
         result = _unwrap(self.client.cancel_order(id))
-        return result if isinstance(result, dict) else {"id": id, "status": "canceled"}
+        if not isinstance(result, dict):
+            return {"id": id, "status": "canceled"}
+        # MFP may queue cancellation for an armed/triggered order. Keep it
+        # working until the account stream or direct lookup confirms terminal state.
+        if result.get("queued") is True:
+            status = "open"
+        elif result.get("canceled") is True:
+            status = "canceled"
+        else:
+            status = "open"
+        return {"id": str(result.get("id") or id), "status": status, "info": result}
 
     @staticmethod
     def _normalize_order(raw: dict, market: dict) -> dict:
