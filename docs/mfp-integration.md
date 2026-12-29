@@ -4,9 +4,9 @@
 
 The MFP transport layer is connected to an initial exported Freqtrade `Mfp`
 exchange subclass. The adapter bypasses CCXT venue discovery and provides a
-CCXT-shaped facade over MFP REST + candle-history APIs. This is an initial
-integration: use sandbox and dry-run only until the remaining compatibility and
-end-to-end checks below pass.
+CCXT-shaped facade over MFP REST + candle-history APIs. This is an initial integration. Sandbox is optional; where no sandbox account
+is available, use deterministic mocked lifecycle tests and explicitly approved,
+small-size live validation. Keep mutations disabled by default.
 
 Implemented:
 - REST authentication with environment selection from `fp_test_` / `fp_live_`.
@@ -40,11 +40,11 @@ Implemented in the initial adapter:
 - Order submission requires both non-dry-run operation and the explicit
   `exchange.mfp_allow_order_submission: true` setting. The default is false.
 
-Still requires sandbox verification before real use:
-- Confirm actual `/v1/markets`, account, and order response schemas
-  against a real sandbox account. The canonical open-position schema is now
-  matched to the official REST reference and covered by fixture tests, but it
-  has not yet been verified against a real sandbox response.
+Still requires additional validation before autonomous live use:
+- The canonical market, account, order and position schemas are covered by
+  documented-contract fixtures and live read-only account/position checks.
+  Mutating order lifecycle behavior still requires explicitly approved,
+  controlled live validation; do not infer it from mocked tests.
 - Only market-order submission is currently mapped. Freqtrade limit, stop,
   take-profit, stop-loss, and other conditional order types are intentionally
   rejected rather than sent with an incorrect MFP payload.
@@ -69,7 +69,7 @@ v1 reference:
 | `GET /v1/accounts/{account_id}/trading-policy` | Effective trading policy | Implemented |
 | `GET /v1/positions?account_id=...` | Open positions | Implemented; canonical schema validated |
 | `GET /v1/positions/{position_id}` | Direct position lookup | Client method implemented; not part of Freqtrade polling path |
-| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only close | Client method implemented; still requires sandbox lifecycle validation |
+| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only close | Client method implemented; live lifecycle validation pending |
 | `GET /v1/orders` | Working orders and client-order-id recovery | Implemented; working set is bounded and complete |
 | `GET /v1/orders/{order_id}` | Direct order lookup | Implemented; avoids searching a bounded recent-order page |
 | `POST /v1/orders` | Market entry | Implemented; advanced order types remain deliberately rejected |
@@ -94,10 +94,13 @@ A DELETE cancellation response can report that cancellation is queued. Such an
 order remains normalized as working until a later direct order lookup or
 account-stream update confirms a terminal canceled state.
 
-The REST client preserves the API's structured error code, recovery hint,
-request ID, details, and `Retry-After` header. It does not automatically retry
-writes: MFP requires the same idempotency key and exact payload for a retry,
-and a lost write response must be reconciled before another order is sent.
+The REST client preserves structured error codes, recovery hints, request IDs,
+details, and `Retry-After`. For an order POST with an ambiguous transport
+failure, it now assigns a stable `client_order_id` and reconciles using
+`GET /v1/orders?client_order_id=...`. It never blindly repeats the POST. If
+lookup does not return exactly one matching order, it raises
+`manual_reconciliation` and requires operator review. Close/cancel write
+outcomes still require equivalent live lifecycle validation.
 
 Not implemented by the Freqtrade adapter: advanced limit/chase/stop/take and
 conditional orders, attached TP/SL mutation, position reversal, isolated-margin
@@ -159,16 +162,10 @@ connection for every candle request.
 
 ## Environment
 
-Use a sandbox key first:
-
-```sh
-export MFP_API_KEY="fp_test_..."
-export MFP_ACCOUNT_ID="your-sandbox-account-id"
-export MFP_API_URL="https://sandbox.myfundedperpetuals.com"
-```
-
-For live keys, use the `fp_live_` prefix and the live REST host. Never place
-API keys in source files, committed config, logs, or issue reports.
+Sandbox keys are optional. For live read-only checks, use the `fp_live_` prefix
+and the live REST host. Keep the key in an environment variable or GitHub
+repository secret; never place it in source files, committed config, logs, or
+issue reports. Live mutations remain disabled unless explicitly opted in.
 
 Run the read-only connectivity check from the repository root:
 
@@ -179,7 +176,7 @@ python scripts/mfp_smoke_test.py
 It reads API info, markets, accounts, the selected account snapshot, trading
 policy, and open positions. It never submits or changes an order.
 
-## Freqtrade configuration (sandbox / dry-run first)
+## Freqtrade configuration (mutations disabled by default)
 
 ```json
 {
@@ -196,17 +193,19 @@ policy, and open positions. It never submits or changes an order.
 
 The API key can also be supplied through `MFP_API_KEY`; never commit a real key.
 The adapter currently maps a minimal CCXT-compatible surface, not every Freqtrade
-exchange feature. Do not switch off dry-run or enable `mfp_allow_order_submission`
-until sandbox order/exit/partial-fill tests have been completed.
+exchange feature. Do not enable `mfp_allow_order_submission` until the documented live safety
+checklist is completed and a specific controlled live test has been approved.
 
 ## Safety
 
 - The client is read-only by default for mutations.
-- Do not enable order submission until the adapter passes sandbox integration
-  tests.
+- Sandbox validation is optional and is not a prerequisite for read-only
+  development or mocked lifecycle testing.
+- Live order submission remains explicitly disabled by default.
 - Freqtrade dry-run alone is not sufficient protection if a custom adapter
   bypasses Freqtrade's dry-run order path.
-- The first end-to-end test must use a sandbox key and sandbox account.
+- Any first live mutation test requires separate, explicit approval of the
+  exact market, side, size, leverage, and maximum acceptable exposure.
 - Never use website-private endpoints. Use only the documented public API.
 
 ## Verified REST contract fields (official Quickstart, 2026-12-29)
@@ -241,8 +240,8 @@ MFP Quickstart and are covered by mocked contract tests:
 The full OpenAPI 3.1 file is linked from the official API Reference. This
 repository does not yet vendor that specification, and the adapter's complete
 position/order response parsing is **not** certified against every response
-variant. The mocked tests verify request shape and documented market fields;
-they are not a substitute for a sandbox response capture.
+variant. Mocked tests verify request shape and failure handling; live read-only checks
+verify account and position reads. Neither proves live order execution.
 
 ## API contract references
 
@@ -270,8 +269,8 @@ to inspect, if required canonical fields are missing, if size/side is invalid,
 or if duplicate same-market positions appear. No order, close, cancel, or other
 write request is made.
 
-A successful workflow run is the required evidence of a real authenticated
-sandbox position response. The mocked unit tests are not a substitute.
+This optional workflow is useful only if a sandbox key becomes available.
+It is not required for the live-key development path described here.
 
 
 ## Authenticated live read-only verification
@@ -286,4 +285,4 @@ cancels orders. It discovers all accounts visible to the key unless
 trading-enabled key for this check; use a dedicated read-only key.
 
 
-After manually opening a test position on the live account, push a documentation-only commit to `gitpro-mfp` (or use workflow dispatch once available) to rerun the read-only position inspection. Keep the position open until the run completes.
+The live read-only workflow can run without opening a position. It reports the current open-position set and makes no changes. Never open a position solely to make this check pass.
