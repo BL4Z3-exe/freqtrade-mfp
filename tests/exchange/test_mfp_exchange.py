@@ -560,6 +560,34 @@ def test_mfp_order_normalization_uses_canonical_partial_fill_fields():
     assert order["status"] == "open"
 
 
+def test_mfp_filled_order_uses_terminal_status_when_live_filled_size_is_zero():
+    # Captured MFP live response shape: status is filled, fill_price is set,
+    # but filled_size is 0 and size remains equal to initial_size.
+    for side, reduce_only, position_after in (
+        ("buy", False, 0.001),
+        ("sell", True, 0),
+    ):
+        order = _MfpCcxtSurface._normalize_order(
+            {
+                "id": f"live-{side}",
+                "side": side,
+                "status": "filled",
+                "size": "0.001",
+                "initial_size": "0.001",
+                "filled_size": 0,
+                "fill_price": "48747.10",
+                "position_size_after": position_after,
+                "reduce_only": reduce_only,
+                "settled_at": 1798620182143,
+            },
+            {"symbol": "BTC/USDT:USDT"},
+        )
+        assert order["status"] == "closed"
+        assert order["amount"] == 0.001
+        assert order["filled"] == 0.001
+        assert order["remaining"] == 0
+
+
 def test_fetch_order_uses_direct_mfp_order_endpoint():
     surface = object.__new__(_MfpCcxtSurface)
     surface.client = type(

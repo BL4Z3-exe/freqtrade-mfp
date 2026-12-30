@@ -487,6 +487,15 @@ class _MfpCcxtSurface:
         # after partial fills.
         amount = float(raw.get("initial_size", raw.get("original_size", raw.get("amount", raw.get("size", 0)))) or 0)
         filled = float(raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0))) or 0)
+        # Live MFP responses observed in the approved lifecycle test can report
+        # status="filled" and a valid fill_price while filled_size is zero and
+        # size still equals initial_size. In that terminal state, status plus
+        # the execution price are the authoritative fill evidence; do not expose
+        # a completed market order to Freqtrade as an unfilled order.
+        raw_status = str(raw.get("status") or "").lower().replace("-", "_")
+        fill_price = raw.get("fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price"))))
+        if raw_status == "filled" and filled <= 0 and amount > 0 and fill_price is not None:
+            filled = amount
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
         if remaining_raw is None and "initial_size" in raw and "size" in raw:
             remaining_raw = raw.get("size")
