@@ -553,47 +553,66 @@ class _MfpCcxtSurface:
         }
 
 
-class _MfpAsyncSurface(_MfpCcxtSurface):
-    """Async facade; Freqtrade's async exchange methods await these methods."""
+class _MfpAsyncSurface:
+    """Async facade composed around the synchronous MFP REST implementation."""
 
     def __init__(self, config: dict[str, Any]) -> None:
-        super().__init__(config, async_mode=True)
+        self._sync = _MfpCcxtSurface(config, async_mode=True)
         self._stream_lock = asyncio.Lock()
-        # Freqtrade's Exchange shutdown probes these CCXT session attributes
-        # before awaiting close(). MFP owns its own httpx/WebSocket sessions.
+        self._stream: MyFundedPerpsMarketStream | None = None
+        # Freqtrade probes these CCXT session attributes during shutdown.
         self.session = None
         self.socks_proxy_sessions = None
+
+    def __getattr__(self, name: str) -> Any:
+        # Share the normalized market catalogue and client without inheriting
+        # synchronous method signatures that the async facade must override.
+        return getattr(self._sync, name)
 
     async def close(self) -> None:
         if self._stream is not None:
             await self._stream.close()
             self._stream = None
-        self.client.close()
+        self._sync.client.close()
 
-    async def load_markets(self, reload: bool = False, params: dict | None = None) -> dict:
-        return await asyncio.to_thread(super().load_markets, reload, params)
+    async def load_markets(
+        self, reload: bool = False, params: dict | None = None
+    ) -> dict:
+        return await asyncio.to_thread(self._sync.load_markets, reload, params)
 
     async def fetch_markets(self, params: dict | None = None) -> list[dict]:
-        return await asyncio.to_thread(super().fetch_markets, params)
+        return await asyncio.to_thread(self._sync.fetch_markets, params)
 
-    async def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
-        return await asyncio.to_thread(super().fetch_ticker, symbol, params)
+    async def fetch_ticker(
+        self, symbol: str, params: dict | None = None
+    ) -> dict:
+        return await asyncio.to_thread(self._sync.fetch_ticker, symbol, params)
 
-    async def fetch_tickers(self, symbols: list[str] | None = None, params: dict | None = None) -> dict:
-        return await asyncio.to_thread(super().fetch_tickers, symbols, params)
+    async def fetch_tickers(
+        self, symbols: list[str] | None = None, params: dict | None = None
+    ) -> dict:
+        return await asyncio.to_thread(self._sync.fetch_tickers, symbols, params)
 
     async def fetch_balance(self, params: dict | None = None) -> dict:
-        return await asyncio.to_thread(super().fetch_balance, params)
+        return await asyncio.to_thread(self._sync.fetch_balance, params)
 
-    async def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
-        return await asyncio.to_thread(super().fetch_positions, symbols, params)
+    async def fetch_positions(
+        self, symbols: list[str] | None = None, params: dict | None = None
+    ) -> list[dict]:
+        return await asyncio.to_thread(self._sync.fetch_positions, symbols, params)
 
-    async def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
-                          limit: int | None = None, params: dict | None = None) -> list[list]:
-        # Serialize socket creation; all subsequent history requests multiplex
-        # over this same connection on Freqtrade's async loop.
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str = "5m",
+        since: int | None = None,
+        limit: int | None = None,
+        params: dict | None = None,
+    ) -> list[list]:
+        # Serialize socket creation; history requests then multiplex over one
+        # connection on Freqtrade's async event loop.
         await self.load_markets()
-        market = self.markets.get(symbol)
+        market = self._sync.markets.get(symbol)
         if market is None:
             raise OperationalException(f"Unknown MFP pair: {symbol}")
         async with self._stream_lock:
@@ -602,20 +621,56 @@ class _MfpAsyncSurface(_MfpCcxtSurface):
             await self._stream.connect()
             stream = self._stream
         count = min(max(int(limit or 500), 1), 1000)
-        events = await stream.history(market["provider"], market["coin"], timeframe, limit=count, start_time=since)
-        return candle_events_to_ohlcv(events, provider=market["provider"], symbol=market["coin"], interval=timeframe)
+        events = await stream.history(
+            market["provider"], market["coin"], timeframe,
+            limit=count, start_time=since,
+        )
+        return candle_events_to_ohlcv(
+            events,
+            provider=market["provider"],
+            symbol=market["coin"],
+            interval=timeframe,
+        )
 
-    async def create_order(self, *args: Any, **kwargs: Any) -> dict:
-        return await asyncio.to_thread(super().create_order, *args, **kwargs)
+    async def create_order(
+        self,
+        symbol: str,
+        type: str,
+        side: str,
+        amount: float,
+        price: float | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(
+            self._sync.create_order, symbol, type, side, amount, price, params
+        )
 
-    async def fetch_order(self, *args: Any, **kwargs: Any) -> dict:
-        return await asyncio.to_thread(super().fetch_order, *args, **kwargs)
+    async def fetch_order(
+        self,
+        id: str,
+        symbol: str | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(self._sync.fetch_order, id, symbol, params)
 
-    async def fetch_open_orders(self, *args: Any, **kwargs: Any) -> list[dict]:
-        return await asyncio.to_thread(super().fetch_open_orders, *args, **kwargs)
+    async def fetch_open_orders(
+        self,
+        symbol: str | None = None,
+        since: int | None = None,
+        limit: int | None = None,
+        params: dict | None = None,
+    ) -> list[dict]:
+        return await asyncio.to_thread(
+            self._sync.fetch_open_orders, symbol, since, limit, params
+        )
 
-    async def cancel_order(self, *args: Any, **kwargs: Any) -> dict:
-        return await asyncio.to_thread(super().cancel_order, *args, **kwargs)
+    async def cancel_order(
+        self,
+        id: str,
+        symbol: str | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(self._sync.cancel_order, id, symbol, params)
 
 
 class Mfp(Exchange):
@@ -646,25 +701,26 @@ class Mfp(Exchange):
         return
 
     def close(self) -> None:
-        loop = getattr(self, "loop", None)
+        loop: asyncio.AbstractEventLoop | None = getattr(self, "loop", None)
         async_api = getattr(self, "_api_async", None)
         if async_api is not None:
             try:
                 close_coro = async_api.close()
-                if loop is not None and not loop.is_closed():
-                    if loop.is_running():
-                        try:
-                            current_loop = asyncio.get_running_loop()
-                        except RuntimeError:
-                            current_loop = None
-                        if current_loop is loop:
-                            loop.create_task(close_coro)
-                        else:
-                            asyncio.run_coroutine_threadsafe(close_coro, loop).result(timeout=10)
-                    else:
-                        loop.run_until_complete(close_coro)
-                else:
+                if loop is None or loop.is_closed():
                     asyncio.run(close_coro)
+                elif loop.is_running():
+                    try:
+                        current_loop = asyncio.get_running_loop()
+                    except RuntimeError:
+                        current_loop = None
+                    if current_loop is loop:
+                        loop.create_task(close_coro)
+                    else:
+                        asyncio.run_coroutine_threadsafe(
+                            close_coro, loop
+                        ).result(timeout=10)
+                else:
+                    loop.run_until_complete(close_coro)
             except Exception:
                 logger.debug("Error closing MFP async facade.", exc_info=True)
         sync_api = getattr(self, "_api", None)
