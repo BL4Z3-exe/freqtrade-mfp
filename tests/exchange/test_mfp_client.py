@@ -354,3 +354,23 @@ def test_orders_request_supports_working_status_filter():
             "status": "working",
         }
         client.close()
+
+
+def test_full_position_close_omits_size_and_sends_client_order_id():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"id": "close-1"}})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            allow_order_submission=True,
+        )
+        client.close_position(
+            "position-1",
+            idempotency_key="close-intent-1",
+            client_order_id="close-order-1",
+        )
+        args, kwargs = transport.request.call_args
+        assert args == ("POST", "/v1/positions/position-1/close")
+        assert kwargs["json"] == {"client_order_id": "close-order-1"}
+        assert kwargs["headers"]["Idempotency-Key"] == "close-intent-1"
+        client.close()
