@@ -57,9 +57,7 @@ def _select_account(client: MyFundedPerpsClient, requested_account: str | None) 
     elif len(accounts) == 1:
         selected = accounts
     else:
-        raise ValueError(
-            "Set repository secret MFP_LIVE_ACCOUNT_ID to select exactly one account."
-        )
+        raise ValueError("Set repository secret MFP_LIVE_ACCOUNT_ID to select exactly one account.")
     if len(selected) != 1 or not selected[0].get("id"):
         raise ValueError("The configured live account is not visible to the trading API key.")
     return str(selected[0]["id"])
