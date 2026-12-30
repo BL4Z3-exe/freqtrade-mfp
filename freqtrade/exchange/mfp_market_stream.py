@@ -131,7 +131,7 @@ class MyFundedPerpsMarketStream:
                     continue
                 if frame.get("op") == "draining":
                     for subscription_queue in self._subscriptions.values():
-                        subscription_queue.put_nowait({}
+                        subscription_queue.put_nowait({
                             "op": "stream_error",
                             "error": "MFP is draining this connection; reconnect and resubscribe.",
                         })
