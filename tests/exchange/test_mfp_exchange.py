@@ -1,6 +1,8 @@
 import asyncio
 import copy
 
+import pytest
+
 from freqtrade.exchange import Mfp
 from freqtrade.exchange.exchange import Exchange
 from freqtrade.exchange.mfp import _MfpAsyncSurface, _MfpCcxtSurface
