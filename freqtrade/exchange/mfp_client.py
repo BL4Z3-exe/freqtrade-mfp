@@ -124,13 +124,24 @@ class MyFundedPerpsClient:
             if not isinstance(error, dict):
                 error = {}
             message = str(error.get("message") or exc.response.text[:1000])
+            code = error.get("code")
+            request_id = error.get("request_id") or exc.response.headers.get("X-Request-Id")
+            details = error.get("details")
+            diagnostic = []
+            if code:
+                diagnostic.append(f"code={code}")
+            if details is not None:
+                diagnostic.append(f"details={details!r}")
+            if request_id:
+                diagnostic.append(f"request_id={request_id}")
+            suffix = f" ({'; '.join(diagnostic)})" if diagnostic else ""
             raise MyFundedPerpsAPIError(
-                f"MFP API {exc.response.status_code} for {path}: {message}",
+                f"MFP API {exc.response.status_code} for {path}: {message}{suffix}",
                 status_code=exc.response.status_code,
-                code=error.get("code"),
+                code=code,
                 recovery=error.get("recovery"),
-                request_id=error.get("request_id") or exc.response.headers.get("X-Request-Id"),
-                details=error.get("details"),
+                request_id=request_id,
+                details=details,
                 retry_after=exc.response.headers.get("Retry-After"),
             ) from exc
         except httpx.HTTPError as exc:
@@ -239,16 +250,24 @@ class MyFundedPerpsClient:
     def close_position(
         self,
         position_id: str,
+        expected_price: float,
         size: float | None = None,
         idempotency_key: str | None = None,
         client_order_id: str | None = None,
+        order_type: str = "market",
     ) -> Any:
-        """Close a position; omit size for a full close, pass size only for a partial close."""
+        """Close a position using a fresh expected price; omit size for a full close."""
         if not self.allow_order_submission:
             raise RuntimeError("Position changes are disabled until explicitly enabled.")
+        if not math.isfinite(float(expected_price)) or float(expected_price) <= 0:
+            raise ValueError("Position close expected_price must be finite and positive.")
         if size is not None and (not math.isfinite(float(size)) or float(size) <= 0):
             raise ValueError("Position close size must be finite and positive.")
-        payload = {"size": size} if size is not None else {}
+        if order_type != "market":
+            raise ValueError("Only market position closes are currently supported.")
+        payload: dict[str, Any] = {"type": order_type, "expected_price": float(expected_price)}
+        if size is not None:
+            payload["size"] = float(size)
         if client_order_id:
             payload["client_order_id"] = client_order_id
         return self._request(
