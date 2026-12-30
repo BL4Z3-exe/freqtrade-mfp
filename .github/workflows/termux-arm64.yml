@@ -3,6 +3,7 @@ on:
   push:
     branches: [gitpro-mfp]
     paths:
+      - "scripts/bootstrap_termux.sh"
       - "scripts/install_termux_ubuntu.sh"
       - "docs/termux_install.md"
       - ".github/workflows/termux-arm64.yml"
@@ -24,7 +25,9 @@ jobs:
         with:
           ref: gitpro-mfp
       - name: Validate installer syntax
-        run: bash -n scripts/install_termux_ubuntu.sh
+        run: |
+          bash -n scripts/bootstrap_termux.sh
+          bash -n scripts/install_termux_ubuntu.sh
       - name: Install Freqtrade and verify MFP resolver import
         env:
           FREQTRADE_DIR: ${{ github.workspace }}
