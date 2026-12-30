@@ -426,6 +426,8 @@ def test_mfp_position_normalization_uses_canonical_rest_schema():
     assert position["marginMode"] == "cross"
     assert position["liquidationPrice"] == 59000
     assert position["timestamp"] == 1798538400000
+    assert position["collateral"] is None
+    assert position["initialMargin"] is None
     # The official position schema does not return mark price or unrealized PnL.
     assert position["markPrice"] is None
     assert position["unrealizedPnl"] is None
@@ -617,6 +619,48 @@ def test_mfp_symbol_filter_returns_only_the_requested_market():
         "BTC/USDT:USDT"
     ]
     assert surface.fetch_positions(["ETH/USDT:USDT"]) == []
+
+
+@pytest.mark.parametrize("isolated_margin_extra", ["nan", "inf", "-1", "invalid"])
+def test_mfp_position_rejects_invalid_isolated_margin_extra(isolated_margin_extra):
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-invalid-isolated-extra",
+            "account_id": "sandbox-account",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "isolated",
+            "isolated_margin_extra": isolated_margin_extra,
+            "status": "open",
+        }
+    )
+    with pytest.raises(OperationalException, match="isolated_margin_extra"):
+        surface.fetch_positions()
+
+
+def test_mfp_position_rejects_present_but_empty_account_identity():
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-empty-account",
+            "account_id": None,
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
+    with pytest.raises(OperationalException, match="different account"):
+        surface.fetch_positions()
 
 
 def test_mfp_position_rejects_missing_or_unsupported_side():
