@@ -173,7 +173,8 @@ class _MfpCcxtSurface:
         account = _unwrap(self.client.get_account())
         if not isinstance(account, dict):
             raise OperationalException("MFP account response is not an object.")
-        risk = account.get("risk") if isinstance(account.get("risk"), dict) else {}
+        risk_value = account.get("risk")
+        risk: dict[str, Any] = risk_value if isinstance(risk_value, dict) else {}
         balance = account.get("balance", account.get("wallet_balance"))
         total = risk.get(
             "equity",
@@ -399,14 +400,29 @@ class _MfpCcxtSurface:
                 raise OperationalException(
                     f"Requested MFP close size {close_size} exceeds open position size {position_size}."
                 )
-            close_kwargs = {"size": close_size}
-            if params.get("idempotencyKey"):
-                close_kwargs["idempotency_key"] = params["idempotencyKey"]
-            if params.get("clientOrderId"):
-                close_kwargs["client_order_id"] = params["clientOrderId"]
-            response = _unwrap(self.client.close_position(
-                str(position["id"]), **close_kwargs
-            ))
+            quote = _unwrap(
+                self.client.get_quote(market["id"], side.lower(), close_size)
+            )
+            if not isinstance(quote, dict):
+                raise OperationalException("MFP close quote response is invalid.")
+            expected_price = quote.get("mid")
+            try:
+                expected_price = float(expected_price)
+            except (TypeError, ValueError) as exc:
+                raise OperationalException(
+                    "MFP close quote is missing a valid midpoint."
+                ) from exc
+            if not math.isfinite(expected_price) or expected_price <= 0:
+                raise OperationalException("MFP close quote midpoint is invalid.")
+            response = _unwrap(
+                self.client.close_position(
+                    str(position["id"]),
+                    expected_price=expected_price,
+                    size=close_size,
+                    idempotency_key=params.get("idempotencyKey"),
+                    client_order_id=params.get("clientOrderId"),
+                )
+            )
         else:
             # The REST client obtains one fresh sized quote and uses its
             # midpoint as expected_price immediately before POST /v1/orders.
