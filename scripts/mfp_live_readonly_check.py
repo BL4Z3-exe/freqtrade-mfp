@@ -106,10 +106,9 @@ def main() -> int:
                 safe_positions = [_safe_position(p) for p in positions]
                 markets = [p["market_id"] for p in safe_positions]
                 if len(markets) != len(set(markets)):
-                    raise ValueError(f"Duplicate open positions found for account {account_id}.")
+                    raise ValueError("Duplicate open positions found for the selected account.")
                 report.append(
                     {
-                        "account_id": account_id,
                         "positions_count": len(safe_positions),
                         "positions": safe_positions,
                     }
