@@ -695,6 +695,14 @@ class _MfpCcxtSurface:
         )
         filled_raw = raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0)))
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
+        if remaining_raw is None and "initial_size" in raw and "size" in raw:
+            remaining_raw = raw.get("size")
+        has_explicit_amount = any(
+            key in raw for key in ("initial_size", "original_size", "amount")
+        )
+        has_explicit_filled = any(
+            key in raw for key in ("filled_size", "filled", "executed_size")
+        )
         try:
             filled = float(filled_raw or 0)
             if amount_raw is None and raw.get("size") is not None:
@@ -729,7 +737,11 @@ class _MfpCcxtSurface:
         # MFP has returned a terminal filled status with filled_size=0 and
         # stale size=initial_size, while providing a valid execution price.
         # In that specific terminal case, status + fill price prove completion.
-        if raw_status == "filled" and filled == 0 and fill_price is not None:
+        if raw_status == "filled" and filled == 0 and (
+            fill_price is not None or (not has_explicit_amount and not has_explicit_filled)
+        ):
+            # Older close responses only contain size and terminal status;
+            # canonical MFP responses use initial_size/filled_size/fill_price.
             filled = amount
             remaining = 0.0
         elif raw_status == "filled":
