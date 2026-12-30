@@ -750,8 +750,10 @@ class _MfpCcxtSurface:
                 )
             remaining = 0.0
 
-        if status == "open" and not math.isclose(
-            filled + remaining, amount, rel_tol=1e-6, abs_tol=1e-10
+        if status == "open" and (
+            remaining <= 0
+            or filled >= amount
+            or not math.isclose(filled + remaining, amount, rel_tol=1e-6, abs_tol=1e-10)
         ):
             raise OperationalException(
                 f"MFP order {order_id!r} is marked working with no executable remainder."
