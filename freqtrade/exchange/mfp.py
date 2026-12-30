@@ -549,7 +549,9 @@ class _MfpCcxtSurface:
             raise OperationalException("MFP create-order response is invalid.")
         return self._normalize_order(response, market)
 
-    def fetch_order(self, order_id: str, symbol: str | None = None, params: dict | None = None) -> dict:
+    def fetch_order(
+        self, order_id: str, symbol: str | None = None, params: dict | None = None
+    ) -> dict:
         # Use MFP's direct order endpoint; the recent-orders list is bounded and
         # must not be treated as a complete historical order lookup.
         self.load_markets()
@@ -583,7 +585,9 @@ class _MfpCcxtSurface:
                     result.append(normalized)
         return result
 
-    def cancel_order(self, order_id: str, symbol: str | None = None, params: dict | None = None) -> dict:
+    def cancel_order(
+        self, order_id: str, symbol: str | None = None, params: dict | None = None
+    ) -> dict:
         result = _unwrap(self.client.cancel_order(order_id))
         if not isinstance(result, dict):
             return {"id": order_id, "status": "canceled"}
