@@ -41,18 +41,15 @@ Implemented in the initial adapter:
   `exchange.mfp_allow_order_submission: true` setting. The default is false.
 
 Still requires additional validation before autonomous live use:
-- The canonical market, account, order and position schemas are covered by
-  documented-contract fixtures and live read-only account/position checks.
-  Mutating order lifecycle behavior still requires explicitly approved,
-  controlled live validation; do not infer it from mocked tests.
-- Only market-order submission is currently mapped. Freqtrade limit, stop,
-  take-profit, stop-loss, and other conditional order types are intentionally
-  rejected rather than sent with an incorrect MFP payload.
-- Freqtrade's full order lifecycle, stoploss/TP behavior, partial fills,
-  precision/contract sizing, and challenge trading-policy enforcement.
+- Real MFP mutation outcomes (market entry, cancellation, and position close)
+  have not been exercised in this audit. Mocked tests prove adapter logic, not
+  live venue execution; any live mutation test requires fresh, specific approval.
+- Only market-order submission is mapped. Freqtrade limit, stop, take-profit,
+  stop-loss, and other conditional order types are intentionally rejected.
+- Attached TP/SL management, challenge-policy enforcement, and non-unit
+  contract-size order conversion remain outside the supported adapter surface.
 - Persistent live candle subscription, reconnect/backfill recovery, and rate
   limit coordination (history currently uses one-shot stream requests).
-- Android/Termux dependency and runtime validation.
 
 ## REST endpoint coverage audit
 
@@ -83,6 +80,39 @@ after partial execution, `fill_price` for execution average, and
 and treats `resting`, `pending`, `partially_filled`, and
 `cancel_requested` as working states. Direct order lookup is used for
 server-assigned IDs because recent order history is paginated/bounded.
+
+### Order lifecycle compatibility audit (mock-based)
+
+The adapter and client have now been audited and hardened for the supported
+market-order lifecycle:
+
+- Explicit status mapping: working/pending/resting/partially-filled and
+  cancel-requested remain open; filled maps to closed; canceled/cancelled,
+  expired, and rejected/failed remain distinct terminal states.
+- Quantity normalization validates finite positive original size, finite
+  non-negative filled and remaining quantities, and rejects impossible
+  working states. MFP's canonical `initial_size`, `filled_size`, and residual
+  `size` are preserved; legacy residual-size responses are handled separately.
+- A filled terminal response with stale zero `filled_size` is accepted as
+  complete only when MFP also supplies execution-price evidence (or the
+  legacy response omits the canonical amount/fill fields).
+- Missing order IDs, unsupported statuses/sides, malformed collection
+  responses, unknown market IDs, invalid fill prices, and inconsistent
+  quantities fail closed instead of silently appearing as no order.
+- A queued cancellation remains open until a later read confirms the terminal
+  state. An ambiguous DELETE is never replayed: the adapter performs a direct
+  GET of that order and reports the observed result, including a fill race.
+- An ambiguous market-entry POST is reconciled by stable
+  `client_order_id`; the POST is never repeated. Ambiguous position-close
+  POSTs now use the same stable client-order-ID recovery path. Failed or
+  non-unique read-only reconciliation requires manual reconciliation.
+- Mutation HTTP 5xx responses are treated as ambiguous and require a status
+  lookup; ordinary client errors are not retried.
+
+Deterministic tests cover status transitions, partial fills, cancellation
+acknowledgements, cancellation/fill races, malformed payloads, unknown markets,
+and ambiguous create/close/cancel outcomes. These tests do not claim that
+MFP's live mutation endpoints have been exercised.
 
 Account collateral handling uses the account's documented `risk.equity`,
 `risk.available_balance`, and `risk.margin_used` values. If available balance
