@@ -85,7 +85,7 @@ class MyFundedPerpsStream:
             except (ConnectionClosed, WebSocketException, OSError) as exc:
                 if not self.reconnect or self._closed:
                     raise
-                delay = min(self.max_backoff, 2**attempt) + random.uniform(0, 0.5)
+                delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
                 attempt += 1
                 logger.warning(
                     "MFP account stream disconnected (%s); retrying in %.1fs", exc, delay
