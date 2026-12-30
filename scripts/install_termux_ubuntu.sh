@@ -6,9 +6,15 @@ fail() { printf '[termux-install] ERROR: %s\n' "$*" >&2; exit 1; }
 command -v apt-get >/dev/null 2>&1 || fail "Run inside Ubuntu via proot-distro, not directly in Termux."
 . /etc/os-release
 [[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "24.04" ]] || fail "Targets Ubuntu 24.04 only."
+if [[ "$EUID" -eq 0 ]]; then
+  SUDO=()
+else
+  command -v sudo >/dev/null 2>&1 || fail "Run as root or install sudo."
+  SUDO=(sudo)
+fi
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends build-essential cmake curl git libatlas-base-dev libffi-dev libgfortran5 libopenblas-dev libssl-dev pkg-config python3.12 python3.12-dev python3.12-venv python3-pip
+"${SUDO[@]}" apt-get update
+"${SUDO[@]}" apt-get install -y --no-install-recommends build-essential cmake curl git libatlas-base-dev libffi-dev libgfortran5 libopenblas-dev libssl-dev pkg-config python3.12 python3.12-dev python3.12-venv python3-pip
 ROOT="${FREQTRADE_DIR:-$HOME/freqtrade-mfp}"
 BRANCH="${FREQTRADE_BRANCH:-gitpro-mfp}"
 if [[ ! -d "$ROOT/.git" ]]; then
