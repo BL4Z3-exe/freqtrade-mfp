@@ -476,7 +476,6 @@ class _MfpCcxtSurface:
 
     def _create_open_order(
         self,
-        symbol: str,
         order_type: str,
         side: str,
         amount: float,
@@ -543,7 +542,7 @@ class _MfpCcxtSurface:
             self._create_reduce_only_order(symbol, side, amount, params, market)
             if params.get("reduceOnly")
             else self._create_open_order(
-                symbol, order_type, side, amount, price, params, market, account_id
+                order_type, side, amount, price, params, market, account_id
             )
         )
         if not isinstance(response, dict):
