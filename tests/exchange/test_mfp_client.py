@@ -536,3 +536,12 @@ def test_mutating_http_5xx_requires_status_reconciliation():
         assert transport.request.call_count == 1
         client.close()
 
+def test_mfp_api_errors_follow_ccxt_exchange_error_hierarchy():
+    import ccxt
+
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    error = MyFundedPerpsAPIError("MFP request failed", status_code=503)
+    assert isinstance(error, ccxt.ExchangeError)
+    assert error.status_code == 503
+
