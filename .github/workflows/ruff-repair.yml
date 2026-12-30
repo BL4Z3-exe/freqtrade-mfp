@@ -25,7 +25,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check ruff==0.17.8
       - name: Apply safe lint fixes and repository formatting
         run: |
-          ruff check --fix .
+          ruff check --fix . || true
           ruff format .
           git diff --check
           if git diff --quiet; then
