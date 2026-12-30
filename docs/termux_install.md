@@ -2,9 +2,9 @@
 
 ## Supported route
 
-Run Freqtrade in **Ubuntu 24.04 ARM64 inside Termux using proot-distro**. Do not install the full Freqtrade dependency stack directly into Termux Python: scientific dependencies include native extensions and expect a conventional Linux userspace.
+Run Freqtrade in **Ubuntu 24.04 or 26.04 ARM64 inside Termux using proot-distro**. Do not install the full Freqtrade dependency stack directly into Termux Python: scientific dependencies include native extensions and expect a conventional Linux userspace.
 
-This route targets 64-bit ARM Android devices and does not require root.
+This route targets 64-bit ARM Android devices and does not require root. The installer uses the Ubuntu-provided Python (3.12+).
 
 ## 1. One-command bootstrap from Termux
 
