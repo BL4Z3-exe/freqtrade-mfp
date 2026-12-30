@@ -39,6 +39,74 @@ def _rows(value: Any) -> list[dict[str, Any]]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict[str, Any]:
+    """Validate and convert one canonical MFP position row into CCXT fields."""
+    side = str(raw.get("side") or "").lower()
+    if side not in {"long", "short"}:
+        raise OperationalException(
+            f"MFP position {raw.get('id')!r} has invalid side {side!r}; "
+            "the documented side must be 'long' or 'short'."
+        )
+    try:
+        size = float(raw["size"])
+        entry_price = float(raw["entry_price"])
+        leverage = float(raw["leverage"])
+        contract_size = float(market.get("info", {}).get("contract_size") or 1)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise OperationalException(
+            f"MFP position {raw.get('id')!r} is missing valid size, "
+            "entry_price, leverage, or market contract_size."
+        ) from exc
+    numeric_values = (size, entry_price, leverage, contract_size)
+    if not all(map(math.isfinite, numeric_values)):
+        raise OperationalException(
+            f"MFP position {raw.get('id')!r} contains a non-finite numeric field."
+        )
+    if min(numeric_values) <= 0:
+        raise OperationalException(
+            f"MFP position {raw.get('id')!r} contains a non-positive "
+            "size, entry price, leverage, or contract size."
+        )
+    margin_mode = str(raw.get("margin_mode") or "").lower()
+    if margin_mode not in {"cross", "isolated"}:
+        raise OperationalException(
+            f"MFP position {raw.get('id')!r} has unsupported margin_mode {margin_mode!r}."
+        )
+    liquidation_price = raw.get("liquidation_price")
+    if liquidation_price is not None:
+        try:
+            liquidation_price = float(liquidation_price)
+        except (TypeError, ValueError) as exc:
+            raise OperationalException(
+                f"MFP position {raw.get('id')!r} has invalid liquidation_price."
+            ) from exc
+        if not math.isfinite(liquidation_price) or liquidation_price <= 0:
+            raise OperationalException(
+                f"MFP position {raw.get('id')!r} has invalid liquidation_price."
+            )
+    position = {
+        "id": str(raw.get("id") or ""),
+        "symbol": market["symbol"],
+        "side": side,
+        "contracts": size / contract_size,
+        "contractSize": contract_size,
+        "entryPrice": entry_price,
+        "markPrice": None,
+        "unrealizedPnl": None,
+        "leverage": leverage,
+        "liquidationPrice": liquidation_price,
+        "initialMargin": None,
+        "maintenanceMargin": None,
+        "marginMode": margin_mode,
+        "notional": None,
+        "timestamp": raw.get("opened_at"),
+        "info": raw,
+    }
+    if not position["id"]:
+        raise OperationalException("MFP returned an open position without an id.")
+    return position
+
+
 class _MfpCcxtSurface:
     """Minimal synchronous CCXT-shaped facade used by Freqtrade internals."""
 
@@ -297,16 +365,13 @@ class _MfpCcxtSurface:
         self, symbols: list[str] | None = None, params: dict | None = None
     ) -> list[dict]:
         """Normalize the documented MFP one-way position schema for CCXT."""
-        result = _rows(self.client.get_positions())
+        rows = _rows(self.client.get_positions())
         self.load_markets()
-        output = []
+        output: list[dict[str, Any]] = []
         seen_market_ids: set[str] = set()
-        for raw in result:
-            status = str(raw.get("status") or "open").lower()
-            if status != "open":
+        for raw in rows:
+            if str(raw.get("status") or "open").lower() != "open":
                 continue
-
-            # These are the canonical fields in MFP's GET /v1/positions schema.
             market_id = str(raw.get("market_id") or "")
             if market_id in seen_market_ids:
                 raise OperationalException(
@@ -319,82 +384,8 @@ class _MfpCcxtSurface:
                     f"MFP returned an open position for unknown market {market_id!r}; "
                     "refusing to hide unmanaged exposure."
                 )
-
-            side = str(raw.get("side") or "").lower()
-            if side not in {"long", "short"}:
-                raise OperationalException(
-                    f"MFP position {raw.get('id')!r} has invalid side {side!r}; "
-                    "the documented side must be 'long' or 'short'."
-                )
-
-            try:
-                size = float(raw["size"])
-                entry_price = float(raw["entry_price"])
-                leverage = float(raw["leverage"])
-                contract_size = float(market.get("info", {}).get("contract_size") or 1)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise OperationalException(
-                    f"MFP position {raw.get('id')!r} is missing valid size, "
-                    "entry_price, leverage, or market contract_size."
-                ) from exc
-
-            if not all(map(math.isfinite, (size, entry_price, leverage, contract_size))):
-                raise OperationalException(
-                    f"MFP position {raw.get('id')!r} contains a non-finite numeric field."
-                )
-            if size <= 0 or entry_price <= 0 or leverage <= 0 or contract_size <= 0:
-                raise OperationalException(
-                    f"MFP position {raw.get('id')!r} contains a non-positive "
-                    "size, entry price, leverage, or contract size."
-                )
-
-            margin_mode = str(raw.get("margin_mode") or "").lower()
-            if margin_mode not in {"cross", "isolated"}:
-                raise OperationalException(
-                    f"MFP position {raw.get('id')!r} has unsupported margin_mode {margin_mode!r}."
-                )
-
-            liquidation_price = raw.get("liquidation_price")
-            if liquidation_price is not None:
-                try:
-                    liquidation_price = float(liquidation_price)
-                except (TypeError, ValueError) as exc:
-                    raise OperationalException(
-                        f"MFP position {raw.get('id')!r} has invalid liquidation_price."
-                    ) from exc
-                if not math.isfinite(liquidation_price) or liquidation_price <= 0:
-                    raise OperationalException(
-                        f"MFP position {raw.get('id')!r} has invalid liquidation_price."
-                    )
-
-            # MFP size is expressed in market quantity units. CCXT's contracts
-            # field counts contracts, with contractSize carrying the multiplier.
-            contracts = size / contract_size
-            position = {
-                "id": str(raw.get("id") or ""),
-                "symbol": market["symbol"],
-                "side": side,
-                "contracts": contracts,
-                "contractSize": contract_size,
-                "entryPrice": entry_price,
-                # MFP's documented position response has no mark or unrealized
-                # PnL field. Do not fabricate zeroes; those values are unavailable.
-                "markPrice": None,
-                "unrealizedPnl": None,
-                "leverage": leverage,
-                "liquidationPrice": liquidation_price,
-                "initialMargin": None,
-                "maintenanceMargin": None,
-                "marginMode": margin_mode,
-                "notional": None,
-                "timestamp": raw.get("opened_at"),
-                "info": raw,
-            }
-            if not position["id"]:
-                raise OperationalException("MFP returned an open position without an id.")
-            output.append(position)
-
-        return [p for p in output if symbols is None or p["symbol"] in symbols]
+            output.append(_normalize_position_row(raw, market))
+        return [position for position in output if symbols is None or position["symbol"] in symbols]
 
     def fetch_ohlcv(
         self,
@@ -430,10 +421,89 @@ class _MfpCcxtSurface:
             )
         return asyncio.run(load())
 
+    def _create_reduce_only_order(
+        self, symbol: str, side: str, amount: float, params: dict, market: dict
+    ) -> dict:
+        positions = self.fetch_positions([symbol])
+        market_positions = [position for position in positions if position.get("symbol") == symbol]
+        if len(market_positions) > 1:
+            raise OperationalException(
+                f"MFP returned multiple positions for one-way market {symbol}; "
+                "refusing an ambiguous close."
+            )
+        closing_side = "long" if side.lower() == "sell" else "short"
+        position = market_positions[0] if market_positions else None
+        if not position or position.get("side") != closing_side or not position.get("id"):
+            raise OperationalException(
+                f"No MFP {closing_side} position is available to reduce for {symbol}."
+            )
+        close_size = float(amount)
+        contract_size = float(position.get("contractSize") or 1)
+        raw_position_size = position.get("info", {}).get("size")
+        position_size = (
+            float(raw_position_size)
+            if raw_position_size is not None
+            else float(position.get("contracts") or 0) * contract_size
+        )
+        if not math.isfinite(close_size) or close_size <= 0:
+            raise OperationalException("MFP reduce-only size must be finite and positive.")
+        if position_size and close_size > position_size:
+            raise OperationalException(
+                f"Requested MFP close size {close_size} exceeds open position size "
+                f"{position_size}."
+            )
+        quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
+        if not isinstance(quote, dict):
+            raise OperationalException("MFP close quote response is invalid.")
+        expected_price_raw = quote.get("mid")
+        if expected_price_raw is None:
+            raise OperationalException("MFP close quote is missing a valid midpoint.")
+        try:
+            expected_price = float(expected_price_raw)
+        except (TypeError, ValueError) as exc:
+            raise OperationalException("MFP close quote midpoint is not numeric.") from exc
+        if not math.isfinite(expected_price) or expected_price <= 0:
+            raise OperationalException("MFP close quote midpoint is invalid.")
+        return _unwrap(
+            self.client.close_position(
+                str(position["id"]),
+                expected_price=expected_price,
+                size=close_size,
+                idempotency_key=params.get("idempotencyKey"),
+                client_order_id=params.get("clientOrderId"),
+            )
+        )
+
+    def _create_open_order(
+        self,
+        symbol: str,
+        order_type: str,
+        side: str,
+        amount: float,
+        price: float | None,
+        params: dict,
+        market: dict,
+        account_id: str,
+    ) -> dict:
+        return _unwrap(
+            self.client.create_order(
+                market_id=market["id"],
+                side=side.lower(),
+                size=float(amount),
+                expected_price=price,
+                leverage=float(params.get("leverage", 1)),
+                margin_mode=str(params.get("marginMode", "cross")),
+                order_type=order_type.lower(),
+                account_id=account_id,
+                client_order_id=params.get("clientOrderId"),
+                idempotency_key=params.get("idempotencyKey"),
+            )
+        )
+
     def create_order(
         self,
         symbol: str,
-        type: str,
+        order_type: str,
         side: str,
         amount: float,
         price: float | None = None,
@@ -442,7 +512,8 @@ class _MfpCcxtSurface:
         if not self.client.allow_order_submission:
             raise OperationalException(
                 "MFP order submission is locked. Set exchange.mfp_allow_order_submission=true "
-                "only after explicit live-trading authorization and completion of the live safety checklist."
+                "only after explicit live-trading authorization and completion "
+                "of the live safety checklist."
             )
         market = self.market(symbol)
         params = params or {}
@@ -453,12 +524,12 @@ class _MfpCcxtSurface:
                 "non-unit contract sizing is not enabled until Freqtrade order "
                 "amount conversion is validated end to end."
             )
-        if type.lower() != "market":
+        if order_type.lower() != "market":
             raise OperationalException(
-                f"MFP adapter currently supports market orders only; {type!r} is not mapped."
+                f"MFP adapter currently supports market orders only; {order_type!r} is not mapped."
             )
-        account = self.client.account_id
-        if not account:
+        account_id = self.client.account_id
+        if not account_id:
             raise OperationalException("Set MFP_ACCOUNT_ID or exchange.account_id.")
         if not params.get("reduceOnly") and market.get("reduce_only"):
             raise OperationalException(
@@ -468,85 +539,24 @@ class _MfpCcxtSurface:
             raise OperationalException(f"MFP has disabled trading for {symbol}.")
         if side.lower() not in {"buy", "sell"}:
             raise OperationalException(f"Unsupported MFP order side: {side!r}.")
-        if params.get("reduceOnly"):
-            positions = self.fetch_positions([symbol])
-            market_positions = [p for p in positions if p.get("symbol") == symbol]
-            # MFP guarantees one net position per market/account. Treat a
-            # duplicate as an API-contract violation; never guess which to close.
-            if len(market_positions) > 1:
-                raise OperationalException(
-                    f"MFP returned multiple positions for one-way market {symbol}; "
-                    "refusing an ambiguous close."
-                )
-            closing_side = "long" if side.lower() == "sell" else "short"
-            position = market_positions[0] if market_positions else None
-            if not position or position.get("side") != closing_side or not position.get("id"):
-                raise OperationalException(
-                    f"No MFP {closing_side} position is available to reduce for {symbol}."
-                )
-            close_size = float(amount)
-            contract_size = float(position.get("contractSize") or 1)
-            raw_position_size = position.get("info", {}).get("size")
-            position_size = (
-                float(raw_position_size)
-                if raw_position_size is not None
-                else float(position.get("contracts") or 0) * contract_size
+        response = (
+            self._create_reduce_only_order(symbol, side, amount, params, market)
+            if params.get("reduceOnly")
+            else self._create_open_order(
+                symbol, order_type, side, amount, price, params, market, account_id
             )
-            if not math.isfinite(close_size) or close_size <= 0:
-                raise OperationalException("MFP reduce-only size must be finite and positive.")
-            if position_size and close_size > position_size:
-                raise OperationalException(
-                    f"Requested MFP close size {close_size} exceeds open position size {position_size}."
-                )
-            quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
-            if not isinstance(quote, dict):
-                raise OperationalException("MFP close quote response is invalid.")
-            expected_price_raw = quote.get("mid")
-            if expected_price_raw is None:
-                raise OperationalException("MFP close quote is missing a valid midpoint.")
-            try:
-                expected_price = float(expected_price_raw)
-            except (TypeError, ValueError) as exc:
-                raise OperationalException("MFP close quote midpoint is not numeric.") from exc
-            if not math.isfinite(expected_price) or expected_price <= 0:
-                raise OperationalException("MFP close quote midpoint is invalid.")
-            response = _unwrap(
-                self.client.close_position(
-                    str(position["id"]),
-                    expected_price=expected_price,
-                    size=close_size,
-                    idempotency_key=params.get("idempotencyKey"),
-                    client_order_id=params.get("clientOrderId"),
-                )
-            )
-        else:
-            # The REST client obtains one fresh sized quote and uses its
-            # midpoint as expected_price immediately before POST /v1/orders.
-            response = _unwrap(
-                self.client.create_order(
-                    market_id=market["id"],
-                    side=side.lower(),
-                    size=float(amount),
-                    expected_price=price,
-                    leverage=float(params.get("leverage", 1)),
-                    margin_mode=str(params.get("marginMode", "cross")),
-                    order_type=type.lower(),
-                    account_id=account,
-                    client_order_id=params.get("clientOrderId"),
-                    idempotency_key=params.get("idempotencyKey"),
-                )
-            )
+        )
         if not isinstance(response, dict):
             raise OperationalException("MFP create-order response is invalid.")
         return self._normalize_order(response, market)
 
-    def fetch_order(self, id: str, symbol: str | None = None, params: dict | None = None) -> dict:
+    def fetch_order(self, order_id: str, symbol: str | None = None, params: dict | None = None) -> dict:
         # Use MFP's direct order endpoint; the recent-orders list is bounded and
         # must not be treated as a complete historical order lookup.
         self.load_markets()
-        raw = _unwrap(self.client.get_order(str(id)))
+        raw = _unwrap(self.client.get_order(str(order_id)))
         if not isinstance(raw, dict):
-            raise OperationalException(f"MFP order {id} response is invalid.")
+            raise OperationalException(f"MFP order {order_id} response is invalid.")
         market = (
             self.market(symbol)
             if symbol
@@ -574,10 +584,10 @@ class _MfpCcxtSurface:
                     result.append(normalized)
         return result
 
-    def cancel_order(self, id: str, symbol: str | None = None, params: dict | None = None) -> dict:
-        result = _unwrap(self.client.cancel_order(id))
+    def cancel_order(self, order_id: str, symbol: str | None = None, params: dict | None = None) -> dict:
+        result = _unwrap(self.client.cancel_order(order_id))
         if not isinstance(result, dict):
-            return {"id": id, "status": "canceled"}
+            return {"id": order_id, "status": "canceled"}
         # MFP may queue cancellation for an armed/triggered order. Keep it
         # working until the account stream or direct lookup confirms terminal state.
         if result.get("queued") is True:
@@ -586,7 +596,7 @@ class _MfpCcxtSurface:
             status = "canceled"
         else:
             status = "open"
-        return {"id": str(result.get("id") or id), "status": status, "info": result}
+        return {"id": str(result.get("id") or order_id), "status": status, "info": result}
 
     @staticmethod
     def _normalize_order(raw: dict, market: dict) -> dict:
@@ -645,9 +655,7 @@ class _MfpCcxtSurface:
                 from datetime import datetime
 
                 timestamp = int(
-                    datetime.fromisoformat(
-                        str(raw["created_at"]).replace("Z", "+00:00")
-                    ).timestamp()
+                    datetime.fromisoformat(str(raw["created_at"])).timestamp()
                     * 1000
                 )
             except (TypeError, ValueError):
@@ -764,23 +772,23 @@ class _MfpAsyncSurface:
     async def create_order(
         self,
         symbol: str,
-        type: str,
+        order_type: str,
         side: str,
         amount: float,
         price: float | None = None,
         params: dict | None = None,
     ) -> dict:
         return await asyncio.to_thread(
-            self._sync.create_order, symbol, type, side, amount, price, params
+            self._sync.create_order, symbol, order_type, side, amount, price, params
         )
 
     async def fetch_order(
         self,
-        id: str,
+        order_id: str,
         symbol: str | None = None,
         params: dict | None = None,
     ) -> dict:
-        return await asyncio.to_thread(self._sync.fetch_order, id, symbol, params)
+        return await asyncio.to_thread(self._sync.fetch_order, order_id, symbol, params)
 
     async def fetch_open_orders(
         self,
@@ -793,11 +801,11 @@ class _MfpAsyncSurface:
 
     async def cancel_order(
         self,
-        id: str,
+        order_id: str,
         symbol: str | None = None,
         params: dict | None = None,
     ) -> dict:
-        return await asyncio.to_thread(self._sync.cancel_order, id, symbol, params)
+        return await asyncio.to_thread(self._sync.cancel_order, order_id, symbol, params)
 
 
 class Mfp(Exchange):
