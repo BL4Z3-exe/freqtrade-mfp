@@ -6,31 +6,19 @@ Run Freqtrade in **Ubuntu 24.04 ARM64 inside Termux using proot-distro**. Do not
 
 This route targets 64-bit ARM Android devices and does not require root.
 
-## 1. Prepare Termux
+## 1. One-command bootstrap from Termux
 
-Install a current Termux build (preferably from F-Droid or the official GitHub releases), then run:
-
-~~~bash
-pkg update -y && pkg upgrade -y
-pkg install -y proot-distro git
-proot-distro install ubuntu
-proot-distro login ubuntu
-~~~
-
-## 2. Install GitPro Freqtrade + MFP
-
-Inside the Ubuntu shell:
+Install a current Termux build (preferably from F-Droid or the official GitHub releases). In the Termux app, run:
 
 ~~~bash
-apt-get update && apt-get install -y git curl
-git clone --branch gitpro-mfp --single-branch https://github.com/BL4Z3-exe/freqtrade-mfp.git
-cd freqtrade-mfp
-bash scripts/install_termux_ubuntu.sh
+pkg update -y && pkg install -y curl
+curl -fsSL https://raw.githubusercontent.com/BL4Z3-exe/freqtrade-mfp/gitpro-mfp/scripts/bootstrap_termux.sh -o bootstrap_gitpro.sh
+bash bootstrap_gitpro.sh
 ~~~
 
-The installer checks Ubuntu 24.04 ARM64, installs native prerequisites, creates a Python 3.12 virtual environment, installs pinned requirements, installs Freqtrade, and verifies that the MFP exchange class imports.
+The bootstrap installs proot-distro, creates Ubuntu if needed, clones/updates the GitPro branch, then runs the Ubuntu ARM64 installer. The full install can take a while.
 
-## 3. Start a shell later
+## 2. Start Freqtrade later
 
 From Termux:
 
@@ -41,7 +29,7 @@ source .venv/bin/activate
 freqtrade --version
 ~~~
 
-## 4. Configure safely
+## 3. Configure safely
 
 - Start with Freqtrade dry-run and select the MFP exchange.
 - Keep mfp_allow_order_submission false or unset.
