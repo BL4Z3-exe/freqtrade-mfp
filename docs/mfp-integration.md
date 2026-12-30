@@ -208,7 +208,9 @@ timestamp variants and malformed timestamps, invalid side/size/status,
 unknown markets, duplicate market rows, and contract-size conversion. The
 audit does not submit or modify positions. It does not claim live mutation
 validation, hedge-mode support, or complete closed-position history
-reconciliation.
+reconciliation. Freqtrade's current position snapshot path uses REST polling;
+the separate account WebSocket consumer is not yet wired as a position-state
+cache, so stream snapshot/resync sequencing is not part of this adapter audit.
 
 ## MFP market-data source
 
