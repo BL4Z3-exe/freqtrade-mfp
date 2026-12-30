@@ -452,17 +452,3 @@ class MyFundedPerpsClient:
         return self._submit_order_with_reconciliation(
             payload, stable_client_order_id, idempotency_key
         )
-            matches = [
-                row
-                for row in rows
-                if isinstance(row, dict)
-                and str(row.get("client_order_id") or row.get("clientOrderId") or "")
-                == client_order_id
-            ]
-            if len(matches) == 1:
-                return {"data": matches[0]}
-            raise MyFundedPerpsAPIError(
-                "MFP order submission outcome is unknown; no unique order was found "
-                "by client_order_id. Do not retry until the account order history is reconciled.",
-                recovery="manual_reconciliation",
-            ) from exc
