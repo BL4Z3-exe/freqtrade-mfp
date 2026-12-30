@@ -7,7 +7,7 @@ if ! command -v pkg >/dev/null 2>&1; then
 fi
 pkg update -y
 pkg install -y curl proot-distro
-if ! proot-distro list | grep -Eq 'Installed.*ubuntu|ubuntu.*Installed'; then
+if ! proot-distro list | grep -Eiq 'ubuntu.*installed'; then
   proot-distro install ubuntu
 fi
 proot-distro login ubuntu -- bash -lc '
