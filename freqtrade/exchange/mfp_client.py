@@ -134,11 +134,20 @@ class MyFundedPerpsClient:
             if request_id:
                 diagnostic.append(f"request_id={request_id}")
             suffix = f" ({'; '.join(diagnostic)})" if diagnostic else ""
+            recovery = error.get("recovery")
+            if (
+                recovery is None
+                and method.upper() in {"POST", "PATCH", "DELETE"}
+                and exc.response.status_code >= 500
+            ):
+                # A server error after a mutation may have occurred after the
+                # write was accepted. Reconcile state; never blindly replay it.
+                recovery = "check_status"
             raise MyFundedPerpsAPIError(
                 f"MFP API {exc.response.status_code} for {path}: {message}{suffix}",
                 status_code=exc.response.status_code,
                 code=code,
-                recovery=error.get("recovery"),
+                recovery=recovery,
                 request_id=request_id,
                 details=details,
                 retry_after=exc.response.headers.get("Retry-After"),
@@ -266,17 +275,44 @@ class MyFundedPerpsClient:
             raise ValueError("Position close size must be finite and positive.")
         if order_type != "market":
             raise ValueError("Only market position closes are currently supported.")
-        payload: dict[str, Any] = {"type": order_type, "expected_price": float(expected_price)}
+        stable_client_order_id = client_order_id or str(uuid4())
+        payload: dict[str, Any] = {
+            "type": order_type,
+            "expected_price": float(expected_price),
+            "client_order_id": stable_client_order_id,
+        }
         if size is not None:
             payload["size"] = float(size)
-        if client_order_id:
-            payload["client_order_id"] = client_order_id
-        return self._request(
-            "POST",
-            f"/v1/positions/{position_id}/close",
-            payload=payload,
-            idempotency_key=idempotency_key or str(uuid4()),
-        )
+        try:
+            return self._request(
+                "POST",
+                f"/v1/positions/{position_id}/close",
+                payload=payload,
+                idempotency_key=idempotency_key or str(uuid4()),
+            )
+        except MyFundedPerpsAPIError as exc:
+            if exc.recovery != "check_status":
+                raise
+            # The close endpoint creates an order. Recover it by the stable
+            # client id instead of ever repeating a possibly accepted close.
+            recovered = self.get_orders(client_order_id=stable_client_order_id)
+            rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
+            if isinstance(rows, dict):
+                rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
+            matches = [
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and str(row.get("client_order_id") or row.get("clientOrderId") or "")
+                == stable_client_order_id
+            ] if isinstance(rows, list) else []
+            if len(matches) == 1:
+                return {"data": matches[0]}
+            raise MyFundedPerpsAPIError(
+                "MFP position-close outcome is unknown; no unique order was found "
+                "by client_order_id. Do not retry until order history is reconciled.",
+                recovery="manual_reconciliation",
+            ) from exc
 
     def cancel_order(self, order_id: str, idempotency_key: str | None = None) -> Any:
         """Cancel a working order; disabled unless trading is opted in."""
