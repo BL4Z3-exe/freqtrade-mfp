@@ -18,7 +18,7 @@ else
 fi
 export DEBIAN_FRONTEND=noninteractive
 "${SUDO[@]}" apt-get update
-"${SUDO[@]}" apt-get install -y --no-install-recommends build-essential cmake curl git libatlas-base-dev libffi-dev libgfortran5 libopenblas-dev libssl-dev pkg-config python3 python3-dev python3-venv python3-pip
+"${SUDO[@]}" apt-get install -y --no-install-recommends build-essential cmake curl git libffi-dev libgfortran5 libopenblas-dev libssl-dev pkg-config python3 python3-dev python3-venv python3-pip
 PYTHON="$(command -v python3)"
 "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 12), f"Python >=3.12 required, found {sys.version.split()[0]}"'
 ROOT="${FREQTRADE_DIR:-$HOME/freqtrade-mfp}"
