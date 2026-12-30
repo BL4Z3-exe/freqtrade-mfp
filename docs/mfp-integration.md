@@ -108,6 +108,9 @@ market-order lifecycle:
   non-unique read-only reconciliation requires manual reconciliation.
 - Mutation HTTP 5xx responses are treated as ambiguous and require a status
   lookup; ordinary client errors are not retried.
+- REST API errors inherit from CCXT's `ExchangeError` hierarchy so Freqtrade's
+  exchange wrappers can apply their normal temporary/operational error handling
+  instead of leaking an unrecognized transport exception.
 
 Deterministic tests cover status transitions, partial fills, cancellation
 acknowledgements, cancellation/fill races, malformed payloads, unknown markets,
