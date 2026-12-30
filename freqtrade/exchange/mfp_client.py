@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 import httpx
@@ -84,7 +84,7 @@ class MyFundedPerpsClient:
         """Close the underlying HTTP connection pool."""
         self._client.close()
 
-    def __enter__(self) -> MyFundedPerpsClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -306,35 +306,26 @@ class MyFundedPerpsClient:
             idempotency_key=idempotency_key or str(uuid4()),
         )
 
-    def create_order(
+    def _validate_create_order(
         self,
         market_id: str,
         side: str,
         size: float,
-        expected_price: float | None,
         leverage: float,
-        margin_mode: str = "cross",
-        order_type: str = "market",
-        client_order_id: str | None = None,
-        idempotency_key: str | None = None,
-        account_id: str | None = None,
-    ) -> Any:
-        """Submit an order only after explicit live-order opt-in.
-
-        Always obtain a fresh quote first and use its midpoint as expected_price.
-        """
+        expected_price: float | None,
+        margin_mode: str,
+        client_order_id: str | None,
+        account_id: str | None,
+    ) -> tuple[str, str]:
         if not self.allow_order_submission:
             raise RuntimeError(
                 "Order submission is disabled. Initialize with "
-                "allow_order_submission=True only after explicit live-trading authorization and completion of the live safety checklist."
+                "allow_order_submission=True only after explicit live-trading "
+                "authorization and completion of the live safety checklist."
             )
         target = account_id or self.account_id
         if not target:
             raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
-        import math
-
-        if side not in {"buy", "sell"}:
-            raise ValueError("side must be 'buy' or 'sell'.")
         numeric_values = [size, leverage]
         if expected_price is not None:
             numeric_values.append(expected_price)
@@ -342,6 +333,8 @@ class MyFundedPerpsClient:
             raise ValueError(
                 "size, leverage, and any supplied expected_price must be finite and positive."
             )
+        if side not in {"buy", "sell"}:
+            raise ValueError("side must be 'buy' or 'sell'.")
         if not market_id:
             raise ValueError("market_id is required.")
         if margin_mode not in {"cross", "isolated"}:
@@ -352,26 +345,9 @@ class MyFundedPerpsClient:
             or any(ord(char) < 33 or ord(char) > 126 for char in client_order_id)
         ):
             raise ValueError("client_order_id must be 1-128 printable non-space ASCII characters.")
+        return target, client_order_id or str(uuid4())
 
-        payload: dict[str, Any] = {
-            "account_id": target,
-            "market_id": market_id,
-            "side": side,
-            "size": size,
-            "expected_price": expected_price,
-            "leverage": leverage,
-            "margin_mode": margin_mode,
-        }
-        if order_type != "market":
-            payload["type"] = order_type
-        # Every write gets a stable client id so an ambiguous network failure
-        # can be reconciled with GET /v1/orders?client_order_id=... . Never
-        # retry a POST with a new idempotency key after an unknown outcome.
-        client_order_id = client_order_id or str(uuid4())
-        payload["client_order_id"] = client_order_id
-
-        # Never trust a strategy-supplied/stale expected price. MFP requires
-        # the midpoint from a fresh executable quote for this exact side and size.
+    def _fresh_expected_price(self, market_id: str, side: str, size: float) -> float:
         quote_response = self.get_quote(market_id, side, size)
         quote = (
             quote_response.get("data", quote_response)
@@ -379,7 +355,9 @@ class MyFundedPerpsClient:
             else quote_response
         )
         if not isinstance(quote, dict) or quote.get("mid") is None:
-            raise MyFundedPerpsAPIError("MFP quote response did not contain the required midpoint.")
+            raise MyFundedPerpsAPIError(
+                "MFP quote response did not contain the required midpoint."
+            )
         if quote.get("fillable") is False:
             raise MyFundedPerpsAPIError(
                 "MFP quote reports fillable=false for this size; refusing order submission."
@@ -388,25 +366,26 @@ class MyFundedPerpsClient:
             quoted_mid = float(quote["mid"])
         except (TypeError, ValueError) as exc:
             raise MyFundedPerpsAPIError("MFP quote midpoint is not numeric.") from exc
-        if quoted_mid <= 0:
-            raise MyFundedPerpsAPIError("MFP quote midpoint must be positive.")
-        payload["expected_price"] = quoted_mid
+        if not math.isfinite(quoted_mid) or quoted_mid <= 0:
+            raise MyFundedPerpsAPIError("MFP quote midpoint must be finite and positive.")
+        return quoted_mid
 
-        stable_idempotency_key = idempotency_key or str(uuid4())
+    def _submit_order_with_reconciliation(
+        self,
+        payload: dict[str, Any],
+        client_order_id: str,
+        idempotency_key: str | None,
+    ) -> Any:
         try:
             return self._request(
                 "POST",
                 "/v1/orders",
                 payload=payload,
-                idempotency_key=stable_idempotency_key,
+                idempotency_key=idempotency_key or str(uuid4()),
             )
         except MyFundedPerpsAPIError as exc:
             if exc.recovery != "check_status":
                 raise
-            # The server may have accepted the order even though the client
-            # never received its response. Reconcile by the stable client id;
-            # if the lookup is empty/ambiguous, surface the unknown outcome and
-            # do not submit another order.
             recovered = self.get_orders(client_order_id=client_order_id)
             rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
             if isinstance(rows, dict):
@@ -426,7 +405,64 @@ class MyFundedPerpsClient:
             if len(matches) == 1:
                 return {"data": matches[0]}
             raise MyFundedPerpsAPIError(
-                "MFP order submission outcome is unknown; no unique order was found by client_order_id. "
-                "Do not retry until the account order history is reconciled.",
+                "MFP order submission outcome is unknown; no unique order was found "
+                "by client_order_id. Do not retry until the account order history is reconciled.",
+                recovery="manual_reconciliation",
+            ) from exc
+
+    def create_order(
+        self,
+        market_id: str,
+        side: str,
+        size: float,
+        expected_price: float | None,
+        leverage: float,
+        margin_mode: str = "cross",
+        order_type: str = "market",
+        client_order_id: str | None = None,
+        idempotency_key: str | None = None,
+        account_id: str | None = None,
+    ) -> Any:
+        """Submit an order only after explicit live-order opt-in.
+
+        Always obtain a fresh quote first and use its midpoint as expected_price.
+        """
+        target, stable_client_order_id = self._validate_create_order(
+            market_id,
+            side,
+            size,
+            leverage,
+            expected_price,
+            margin_mode,
+            client_order_id,
+            account_id,
+        )
+        payload: dict[str, Any] = {
+            "account_id": target,
+            "market_id": market_id,
+            "side": side,
+            "size": size,
+            "expected_price": self._fresh_expected_price(market_id, side, size),
+            "leverage": leverage,
+            "margin_mode": margin_mode,
+            "client_order_id": stable_client_order_id,
+        }
+        if order_type != "market":
+            payload["type"] = order_type
+        return self._submit_order_with_reconciliation(
+            payload, stable_client_order_id, idempotency_key
+        )
+            matches = [
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and str(row.get("client_order_id") or row.get("clientOrderId") or "")
+                == client_order_id
+            ]
+            if len(matches) == 1:
+                return {"data": matches[0]}
+            raise MyFundedPerpsAPIError(
+                "MFP order submission outcome is unknown; no unique order was found "
+                "by client_order_id. Do not retry until the account order history is reconciled.",
                 recovery="manual_reconciliation",
             ) from exc
