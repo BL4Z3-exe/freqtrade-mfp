@@ -657,11 +657,13 @@ class _MfpCcxtSurface:
         )
         filled_raw = raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0)))
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
-        if amount_raw is None and filled_raw in (None, 0, "0", "0.0"):
-            amount_raw = raw.get("size")
         try:
-            amount = float(amount_raw)
             filled = float(filled_raw or 0)
+            if amount_raw is None and raw.get("size") is not None:
+                # Legacy/alternate response shape reports residual size and
+                # executed size without initial_size.
+                amount_raw = float(raw["size"]) + filled
+            amount = float(amount_raw)
             if remaining_raw is None:
                 remaining_raw = (
                     0 if raw_status == "filled" else max(0.0, amount - filled)
@@ -703,13 +705,6 @@ class _MfpCcxtSurface:
             raise OperationalException(
                 f"MFP order {order_id!r} is working but has no remaining quantity."
             )
-        if status in {"canceled", "expired", "rejected"} and remaining > 0:
-            # A terminal order cannot still have executable remainder. Some
-            # responses retain stale size, so derive remaining from execution.
-            remaining = max(0.0, amount - filled)
-            if remaining > 0:
-                remaining = 0.0
-
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
