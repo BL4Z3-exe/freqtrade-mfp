@@ -833,8 +833,6 @@ def test_mfp_fetch_open_orders_fails_closed_on_unknown_market():
         surface.fetch_open_orders()
 
 def test_mfp_cancel_order_reconciles_ambiguous_delete_with_direct_get():
-    import httpx
-
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
     surface = object.__new__(_MfpCcxtSurface)
@@ -907,7 +905,10 @@ def test_mfp_fetch_open_orders_rejects_malformed_collection_response():
     surface.client = type(
         "Client",
         (),
-        {"account_id": "account-1", "get_orders": lambda self, **kwargs: {"data": {"unexpected": []}}},
+        {
+            "account_id": "account-1",
+            "get_orders": lambda self, **kwargs: {"data": {"unexpected": []}},
+        },
     )()
     surface.markets = {"BTC/USDT:USDT": {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT"}}
     surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
