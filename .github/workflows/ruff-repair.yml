@@ -1,4 +1,4 @@
-name: Temporary repository Ruff repair
+name: Temporary repository Ruff repair (final)
 
 on:
   push:
