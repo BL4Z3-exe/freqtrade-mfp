@@ -176,6 +176,40 @@ Open positions are returned as a complete bounded set; closed positions use
 cursor pagination. The adapter currently consumes only the default open
 position view.
 
+### Position reconciliation audit (mock-based)
+
+The position adapter is hardened for Freqtrade's fetch_positions contract:
+
+- The selected account is taken from the authenticated client. If MFP includes
+  account_id in a position row, it must match the selected account; a
+  cross-account row fails closed.
+- market_id is authoritative. When the response also supplies provider or
+  coin, those fields must agree with the resolved market identity.
+- Position IDs must be present and unique. The one-way MFP model permits at
+  most one open position per market; duplicate open rows fail closed rather
+  than being merged or silently selected.
+- Open status is explicit. Closed/liquidated/settled rows are ignored if
+  returned by an endpoint variant; unknown or missing statuses fail closed.
+- side must be long or short. Size, entry price, leverage, contract size,
+  margin mode, and optional liquidation price are validated before exposure
+  is returned to Freqtrade.
+- opened_at is normalized to CCXT's millisecond timestamp whether MFP
+  supplies Unix seconds, Unix milliseconds, a numeric string, or an ISO-8601
+  timestamp. Invalid timestamps fail closed.
+- The full position set is validated before the optional symbol filter is
+  applied, so a malformed or unmanaged position on another market cannot be
+  hidden by a pair-specific request.
+- Mark price, unrealized PnL, notional, and margin values that are not present
+  in the documented position response remain None; the adapter does not
+  fabricate them.
+
+Deterministic tests cover cross-account rows, provider/coin mismatches,
+timestamp variants and malformed timestamps, invalid side/size/status,
+unknown markets, duplicate market rows, and contract-size conversion. The
+audit does not submit or modify positions. It does not claim live mutation
+validation, hedge-mode support, or complete closed-position history
+reconciliation.
+
 ## MFP market-data source
 
 MFP's official feed is:
