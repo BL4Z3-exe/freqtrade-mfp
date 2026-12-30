@@ -431,6 +431,104 @@ def test_mfp_position_normalization_uses_canonical_rest_schema():
     assert position["unrealizedPnl"] is None
 
 
+@pytest.mark.parametrize(
+    ("opened_at", "expected_timestamp"),
+    [
+        ("2026-12-29T10:00:00Z", 1798538400000),
+        (1798538400, 1798538400000),
+        (1798538400000, 1798538400000),
+        ("1798538400000", 1798538400000),
+    ],
+)
+def test_mfp_position_timestamp_is_normalized_to_ccxt_milliseconds(
+    opened_at, expected_timestamp
+):
+    surface = _position_surface(
+        {
+            "id": "position-timestamp",
+            "account_id": "sandbox-account",
+            "market_id": "binance|BTCUSDT",
+            "provider": "binance",
+            "coin": "BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+            "opened_at": opened_at,
+        }
+    )
+    assert surface.fetch_positions()[0]["timestamp"] == expected_timestamp
+
+
+def test_mfp_position_rejects_timestamp_that_cannot_be_normalized():
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-bad-time",
+            "account_id": "sandbox-account",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+            "opened_at": "not-a-timestamp",
+        }
+    )
+    with pytest.raises(OperationalException, match="opened_at timestamp is invalid"):
+        surface.fetch_positions()
+
+
+def test_mfp_position_rejects_cross_account_exposure():
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-wrong-account",
+            "account_id": "different-account",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
+    with pytest.raises(OperationalException, match="different account"):
+        surface.fetch_positions()
+
+
+@pytest.mark.parametrize(
+    ("field", "reported"),
+    [("provider", "bybit"), ("coin", "ETHUSDT")],
+)
+def test_mfp_position_rejects_market_identity_mismatch(field, reported):
+    from freqtrade.exceptions import OperationalException
+
+    position = {
+        "id": "position-market-mismatch",
+        "account_id": "sandbox-account",
+        "market_id": "binance|BTCUSDT",
+        "provider": "binance",
+        "coin": "BTCUSDT",
+        "side": "long",
+        "size": "0.01",
+        "entry_price": "65000",
+        "leverage": "5",
+        "margin_mode": "cross",
+        "status": "open",
+    }
+    position[field] = reported
+    surface = _position_surface(position)
+    with pytest.raises(OperationalException, match=f"{field} that conflicts"):
+        surface.fetch_positions()
+
+
 def test_mfp_exchange_supports_both_documented_margin_modes():
     from freqtrade.enums import MarginMode, TradingMode
 
