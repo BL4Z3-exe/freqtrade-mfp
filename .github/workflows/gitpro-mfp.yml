@@ -13,6 +13,7 @@ on:
       - "scripts/mfp_live_trading_preflight.py"
       - "scripts/mfp_live_order_lifecycle_test.py"
       - ".github/workflows/gitpro-mfp.yml"
+      - ".github/workflows/gitpro-mfp-live-test.yml"
       - "pyproject.toml"
       - "requirements*.txt"
   pull_request:
