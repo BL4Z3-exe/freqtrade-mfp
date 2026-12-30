@@ -2,7 +2,7 @@ name: GitPro MFP validation
 # Authenticated checks run for workflow_dispatch, gitpro-mfp pushes, and
 # same-repository PRs whose head is gitpro-mfp. PR secrets are never exposed
 # to fork PRs. All authentication checks below are GET-only; no order writes.
- 
+
 on:
   workflow_dispatch:
   push:
@@ -68,7 +68,9 @@ jobs:
 
       - name: Mask account identifier
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'gitpro-mfp' && github.event.pull_request.head.repo.full_name == github.repository)
-        run: printf '::add-mask::%s\n' "${{ vars.MFP_LIVE_ACCOUNT_ID }}"
+        env:
+          MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
+        run: printf '::add-mask::%s\n' "$MFP_LIVE_ACCOUNT_ID"
 
       - name: Verify live API key using GET requests only
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'gitpro-mfp' && github.event.pull_request.head.repo.full_name == github.repository)
