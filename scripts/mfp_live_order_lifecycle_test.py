@@ -298,7 +298,9 @@ if __name__ == "__main__":
                     "verification": "FAIL",
                     "error_type": type(exc).__name__,
                     "error": str(exc),
-                    "note": "If any write was submitted, inspect MFP before considering another run.",
+                    "note": (
+                        "If any write was submitted, inspect MFP before considering another run."
+                    ),
                 },
                 indent=2,
             ),
