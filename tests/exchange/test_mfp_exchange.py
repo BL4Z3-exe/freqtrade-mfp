@@ -42,7 +42,8 @@ def test_mfp_order_normalization_preserves_partial_fill():
             "id": "ord-1",
             "status": "partially_filled",
             "side": "buy",
-            "size": "0.010",
+            "initial_size": "0.010",
+            "size": "0.006",
             "filled_size": "0.004",
         },
         market,
@@ -796,4 +797,72 @@ def test_mfp_fetch_open_orders_fails_closed_on_unknown_market():
     surface.symbols = list(surface.markets)
     with pytest.raises(OperationalException, match="unknown market"):
         surface.fetch_open_orders()
+
+def test_mfp_cancel_order_reconciles_ambiguous_delete_with_direct_get():
+    import httpx
+
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    surface = object.__new__(_MfpCcxtSurface)
+    market = {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT"}
+    surface.markets = {"BTC/USDT:USDT": market}
+    surface.markets_by_id = {"binance|BTCUSDT": market}
+    surface.symbols = list(surface.markets)
+
+    class FakeClient:
+        def cancel_order(self, order_id):
+            raise MyFundedPerpsAPIError("connection lost", recovery="check_status")
+
+        def get_order(self, order_id):
+            return {
+                "data": {
+                    "id": order_id,
+                    "market_id": "binance|BTCUSDT",
+                    "side": "buy",
+                    "status": "canceled",
+                    "initial_size": "0.01",
+                    "filled_size": "0.002",
+                    "size": "0.008",
+                }
+            }
+
+    surface.client = FakeClient()
+    result = surface.cancel_order("order-cancel-ambiguous")
+    assert result["id"] == "order-cancel-ambiguous"
+    assert result["status"] == "canceled"
+    assert result["filled"] == 0.002
+    assert result["remaining"] == 0.008
+
+
+def test_mfp_cancel_order_reconciliation_reports_actual_fill_race():
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    surface = object.__new__(_MfpCcxtSurface)
+    market = {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT"}
+    surface.markets = {"BTC/USDT:USDT": market}
+    surface.markets_by_id = {"binance|BTCUSDT": market}
+    surface.symbols = list(surface.markets)
+
+    class FakeClient:
+        def cancel_order(self, order_id):
+            raise MyFundedPerpsAPIError("connection lost", recovery="check_status")
+
+        def get_order(self, order_id):
+            return {
+                "data": {
+                    "id": order_id,
+                    "market_id": "binance|BTCUSDT",
+                    "side": "buy",
+                    "status": "filled",
+                    "initial_size": "0.01",
+                    "filled_size": "0.01",
+                    "size": "0",
+                    "fill_price": "65000",
+                }
+            }
+
+    surface.client = FakeClient()
+    result = surface.cancel_order("order-filled-race")
+    assert result["status"] == "closed"
+    assert result["filled"] == 0.01
 
