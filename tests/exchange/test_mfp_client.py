@@ -308,7 +308,7 @@ def test_position_close_rejects_non_positive_size_before_request():
             allow_order_submission=True,
         )
         with pytest.raises(ValueError, match="finite and positive"):
-            client.close_position("position-1", size=0)
+            client.close_position("position-1", expected_price=50000, size=0)
         transport.request.assert_not_called()
         client.close()
 
@@ -366,12 +366,17 @@ def test_full_position_close_omits_size_and_sends_client_order_id():
         )
         client.close_position(
             "position-1",
+            expected_price=50001,
             idempotency_key="close-intent-1",
             client_order_id="close-order-1",
         )
         args, kwargs = transport.request.call_args
         assert args == ("POST", "/v1/positions/position-1/close")
-        assert kwargs["json"] == {"client_order_id": "close-order-1"}
+        assert kwargs["json"] == {
+            "type": "market",
+            "expected_price": 50001.0,
+            "client_order_id": "close-order-1",
+        }
         assert kwargs["headers"]["Idempotency-Key"] == "close-intent-1"
         client.close()
 
@@ -386,12 +391,15 @@ def test_partial_position_close_includes_only_requested_size():
         client.close_position(
             "position-1",
             size=0.004,
+            expected_price=50001,
             idempotency_key="partial-close-intent",
             client_order_id="partial-close-order",
         )
         args, kwargs = transport.request.call_args
         assert args == ("POST", "/v1/positions/position-1/close")
         assert kwargs["json"] == {
+            "type": "market",
+            "expected_price": 50001.0,
             "size": 0.004,
             "client_order_id": "partial-close-order",
         }
@@ -420,7 +428,7 @@ def test_position_close_surfaces_api_rejection_without_retry():
             allow_order_submission=True,
         )
         with pytest.raises(MyFundedPerpsAPIError) as exc:
-            client.close_position("position-1", idempotency_key="close-once")
+            client.close_position("position-1", expected_price=50000, idempotency_key="close-once")
         assert exc.value.status_code == 400
         assert exc.value.code == "invalid_request"
         assert exc.value.request_id == "request-400"
@@ -440,7 +448,7 @@ def test_position_close_timeout_is_ambiguous_and_never_retried():
             allow_order_submission=True,
         )
         with pytest.raises(MyFundedPerpsAPIError) as exc:
-            client.close_position("position-1", idempotency_key="close-once")
+            client.close_position("position-1", expected_price=50000, idempotency_key="close-once")
         assert exc.value.recovery == "check_status"
         assert transport.request.call_count == 1
         client.close()
