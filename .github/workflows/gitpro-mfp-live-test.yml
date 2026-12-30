@@ -48,4 +48,5 @@ jobs:
           MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
           MFP_LIVE_TEST_APPROVED: ${{ inputs.approve_live_test }}
           MFP_LIVE_TEST_CONFIRMATION: ${{ inputs.confirmation }}
+          PYTHONPATH: .
         run: python scripts/mfp_live_order_lifecycle_test.py
