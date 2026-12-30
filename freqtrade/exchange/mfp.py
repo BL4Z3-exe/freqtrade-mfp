@@ -449,8 +449,7 @@ class _MfpCcxtSurface:
             raise OperationalException("MFP reduce-only size must be finite and positive.")
         if position_size and close_size > position_size:
             raise OperationalException(
-                f"Requested MFP close size {close_size} exceeds open position size "
-                f"{position_size}."
+                f"Requested MFP close size {close_size} exceeds open position size {position_size}."
             )
         quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
         if not isinstance(quote, dict):
@@ -657,10 +656,7 @@ class _MfpCcxtSurface:
             try:
                 from datetime import datetime
 
-                timestamp = int(
-                    datetime.fromisoformat(str(raw["created_at"])).timestamp()
-                    * 1000
-                )
+                timestamp = int(datetime.fromisoformat(str(raw["created_at"])).timestamp() * 1000)
             except (TypeError, ValueError):
                 timestamp = None
 

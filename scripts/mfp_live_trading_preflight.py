@@ -82,13 +82,8 @@ def _validate_market(client: MyFundedPerpsClient, account_id: str) -> dict[str, 
     size_step = _number(market, "size_step")
     min_size = _number(market, "min_size")
     min_notional = _number(market, "min_notional")
-    max_leverage = float(
-        market.get("effective_max_leverage", market.get("max_leverage", 0)) or 0
-    )
-    if (
-        TEST_SIZE < min_size
-        or abs(TEST_SIZE / size_step - round(TEST_SIZE / size_step)) > 1e-8
-    ):
+    max_leverage = float(market.get("effective_max_leverage", market.get("max_leverage", 0)) or 0)
+    if TEST_SIZE < min_size or abs(TEST_SIZE / size_step - round(TEST_SIZE / size_step)) > 1e-8:
         raise ValueError("The approved 0.001 BTC test size does not satisfy the market size rules.")
     if max_leverage < TEST_LEVERAGE:
         raise ValueError(
@@ -132,9 +127,7 @@ def _read_account_state(
 def _run_preflight(client: MyFundedPerpsClient, requested_account: str | None) -> int:
     account_id = _select_account(client, requested_account)
     market_rules = _validate_market(client, account_id)
-    positions, orders, quote = _read_account_state(
-        client, account_id, market_rules["min_notional"]
-    )
+    positions, orders, quote = _read_account_state(client, account_id, market_rules["min_notional"])
     report = {
         "verification": "PASS",
         "environment": "live",

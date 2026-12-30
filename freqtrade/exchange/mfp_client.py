@@ -355,9 +355,7 @@ class MyFundedPerpsClient:
             else quote_response
         )
         if not isinstance(quote, dict) or quote.get("mid") is None:
-            raise MyFundedPerpsAPIError(
-                "MFP quote response did not contain the required midpoint."
-            )
+            raise MyFundedPerpsAPIError("MFP quote response did not contain the required midpoint.")
         if quote.get("fillable") is False:
             raise MyFundedPerpsAPIError(
                 "MFP quote reports fillable=false for this size; refusing order submission."

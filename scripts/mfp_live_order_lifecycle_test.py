@@ -157,11 +157,7 @@ def _submit_and_confirm(
             matches = [
                 item
                 for item in candidates
-                if str(
-                    item.get("client_order_id")
-                    or item.get("clientOrderId")
-                    or client_order_id
-                )
+                if str(item.get("client_order_id") or item.get("clientOrderId") or client_order_id)
                 == client_order_id
             ]
             if len(matches) == 1:
@@ -208,9 +204,7 @@ def _close_and_verify(
     position_size = number(position.get("size"), "position size")
     if not position_id or position_size > SIZE + max(step, SIZE * 0.001):
         raise RuntimeError("Position identity/size did not match this test; refusing close.")
-    working = rows(
-        client.get_orders(account_id=account_id, status="working", limit=100), "orders"
-    )
+    working = rows(client.get_orders(account_id=account_id, status="working", limit=100), "orders")
     if working:
         raise RuntimeError("Working order remains after fill; refusing automatic close.")
     report["position_before_close"] = {
@@ -255,9 +249,7 @@ def _close_and_verify(
 
 def main() -> int:
     if os.getenv("MFP_LIVE_TEST_CONFIRMATION") != CONFIRMATION:
-        raise ValueError(
-            "Manual confirmation text does not match; no API calls or writes made."
-        )
+        raise ValueError("Manual confirmation text does not match; no API calls or writes made.")
     if os.getenv("MFP_LIVE_TEST_APPROVED") != "yes":
         raise ValueError("Live test approval checkbox is not enabled.")
     api_key = os.getenv("MFP_LIVE_TRADING_API_KEY", "")
