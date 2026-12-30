@@ -759,7 +759,12 @@ class _MfpCcxtSurface:
             try:
                 from datetime import datetime
 
-                timestamp = int(datetime.fromisoformat(str(raw["created_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+                timestamp = int(
+                    datetime.fromisoformat(
+                        str(raw["created_at"]).replace("Z", "+00:00")
+                    ).timestamp()
+                    * 1000
+                )
             except (TypeError, ValueError, OverflowError):
                 timestamp = None
 
