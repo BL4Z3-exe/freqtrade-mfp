@@ -56,18 +56,18 @@ def main() -> int:
                 account = _data(client.get_account(selected))
                 policy = _data(client.get_trading_policy(selected))
                 positions = _rows(client.get_positions(selected))
-                working_orders = _rows(
-                    client.get_orders(account_id=selected, status="working")
+                working_orders = _rows(client.get_orders(account_id=selected, status="working"))
+                result.update(
+                    {
+                        "account_fields": sorted(account) if isinstance(account, dict) else [],
+                        "risk_fields": sorted(account.get("risk", {}))
+                        if isinstance(account, dict) and isinstance(account.get("risk"), dict)
+                        else [],
+                        "trading_policy_fields": sorted(policy) if isinstance(policy, dict) else [],
+                        "positions_count": len(positions),
+                        "working_orders_count": len(working_orders),
+                    }
                 )
-                result.update({
-                    "account_fields": sorted(account) if isinstance(account, dict) else [],
-                    "risk_fields": sorted(account.get("risk", {}))
-                    if isinstance(account, dict) and isinstance(account.get("risk"), dict)
-                    else [],
-                    "trading_policy_fields": sorted(policy) if isinstance(policy, dict) else [],
-                    "positions_count": len(positions),
-                    "working_orders_count": len(working_orders),
-                })
 
             if market:
                 min_size = float(market.get("min_size") or 0.001)

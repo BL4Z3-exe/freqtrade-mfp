@@ -6,17 +6,19 @@ from scripts.mfp_live_readonly_check import _safe_position
 
 
 def test_live_position_normalization() -> None:
-    result = _safe_position({
-        "id": "pos-1",
-        "market_id": "binance|BTCUSDT",
-        "side": "long",
-        "size": "0.01",
-        "entry_price": "50000",
-        "leverage": "5",
-        "margin_mode": "cross",
-        "status": "open",
-        "unrealized_pnl": "2.5",
-    })
+    result = _safe_position(
+        {
+            "id": "pos-1",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "50000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+            "unrealized_pnl": "2.5",
+        }
+    )
     assert result["side"] == "long"
     assert result["size"] == 0.01
     assert result["entry_price"] == 50000

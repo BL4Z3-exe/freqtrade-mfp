@@ -28,6 +28,7 @@ def test_history_validates_price_kind():
     stream = MyFundedPerpsMarketStream()
     with pytest.raises(ValueError, match="price_kind"):
         import asyncio
+
         asyncio.run(stream.history("binance", "BTCUSDT", "1m", price_kind="index"))
 
 
@@ -35,6 +36,7 @@ def test_history_validates_time_window():
     stream = MyFundedPerpsMarketStream()
     with pytest.raises(ValueError, match="start_time"):
         import asyncio
+
         asyncio.run(stream.history("binance", "BTCUSDT", "1m", start_time=2000, end_time=1000))
 
 
@@ -42,6 +44,7 @@ def test_history_validates_limit():
     stream = MyFundedPerpsMarketStream()
     with pytest.raises(ValueError, match="limit"):
         import asyncio
+
         asyncio.run(stream.history("binance", "BTCUSDT", "1m", limit=0))
 
 
@@ -60,6 +63,7 @@ async def test_connect_never_sends_account_authorization(monkeypatch):
             async def empty():
                 if False:
                     yield ""
+
             return empty()
 
         async def close(self):

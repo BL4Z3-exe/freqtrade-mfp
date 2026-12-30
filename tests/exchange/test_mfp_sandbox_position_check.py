@@ -22,17 +22,19 @@ def _position(**overrides):
 
 def test_sandbox_position_verifier_reports_actual_side_size_and_mode():
     result = _verify_position_rows([_position()])
-    assert result == [{
-        "id": "position-1",
-        "market_id": "binance|BTCUSDT",
-        "side": "long",
-        "size": 0.01,
-        "entry_price": 65000.0,
-        "leverage": 5.0,
-        "margin_mode": "cross",
-        "status": "open",
-        "optional_fields_present": [],
-    }]
+    assert result == [
+        {
+            "id": "position-1",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": 0.01,
+            "entry_price": 65000.0,
+            "leverage": 5.0,
+            "margin_mode": "cross",
+            "status": "open",
+            "optional_fields_present": [],
+        }
+    ]
 
 
 @pytest.mark.parametrize("side", ["LONG", "short"])
@@ -55,10 +57,12 @@ def test_sandbox_position_verifier_rejects_missing_canonical_fields():
 
 def test_sandbox_position_verifier_rejects_two_positions_for_same_market():
     with pytest.raises(ValueError, match="Duplicate open position"):
-        _verify_position_rows([
-            _position(),
-            _position(id="position-2", side="short"),
-        ])
+        _verify_position_rows(
+            [
+                _position(),
+                _position(id="position-2", side="short"),
+            ]
+        )
 
 
 def test_sandbox_position_verifier_requires_real_open_position_sample():
