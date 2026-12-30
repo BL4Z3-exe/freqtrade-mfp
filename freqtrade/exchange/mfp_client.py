@@ -243,7 +243,7 @@ class MyFundedPerpsClient:
         idempotency_key: str | None = None,
         client_order_id: str | None = None,
     ) -> Any:
-        """Submit a reduce-only position close; disabled unless trading is opted in."""
+        """Close a position; omit size for a full close, pass size only for a partial close."""
         if not self.allow_order_submission:
             raise RuntimeError("Position changes are disabled until explicitly enabled.")
         if size is not None and (not math.isfinite(float(size)) or float(size) <= 0):
