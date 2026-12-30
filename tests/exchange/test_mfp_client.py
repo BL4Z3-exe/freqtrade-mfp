@@ -374,3 +374,73 @@ def test_full_position_close_omits_size_and_sends_client_order_id():
         assert kwargs["json"] == {"client_order_id": "close-order-1"}
         assert kwargs["headers"]["Idempotency-Key"] == "close-intent-1"
         client.close()
+
+def test_partial_position_close_includes_only_requested_size():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"id": "close-partial"}})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            allow_order_submission=True,
+        )
+        client.close_position(
+            "position-1",
+            size=0.004,
+            idempotency_key="partial-close-intent",
+            client_order_id="partial-close-order",
+        )
+        args, kwargs = transport.request.call_args
+        assert args == ("POST", "/v1/positions/position-1/close")
+        assert kwargs["json"] == {
+            "size": 0.004,
+            "client_order_id": "partial-close-order",
+        }
+        assert kwargs["headers"]["Idempotency-Key"] == "partial-close-intent"
+        client.close()
+
+
+def test_position_close_surfaces_api_rejection_without_retry():
+    import httpx
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        response = Mock()
+        response.status_code = 400
+        response.text = '{"error":{"message":"invalid close request","code":"invalid_request"}}'
+        response.headers = {"X-Request-Id": "request-400"}
+        response.json.return_value = {
+            "error": {"message": "invalid close request", "code": "invalid_request"}
+        }
+        transport.request.side_effect = httpx.HTTPStatusError(
+            "bad request", request=Mock(), response=response
+        )
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError) as exc:
+            client.close_position("position-1", idempotency_key="close-once")
+        assert exc.value.status_code == 400
+        assert exc.value.code == "invalid_request"
+        assert exc.value.request_id == "request-400"
+        assert transport.request.call_count == 1
+        client.close()
+
+
+def test_position_close_timeout_is_ambiguous_and_never_retried():
+    import httpx
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = httpx.ReadTimeout("timed out")
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError) as exc:
+            client.close_position("position-1", idempotency_key="close-once")
+        assert exc.value.recovery == "check_status"
+        assert transport.request.call_count == 1
+        client.close()
