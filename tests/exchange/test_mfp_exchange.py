@@ -687,6 +687,7 @@ def test_mfp_order_normalization_handles_fill_aliases_and_iso_timestamp():
     assert order["timestamp"] == 1798538400000
     assert order["reduceOnly"] is True
 
+
 @pytest.mark.parametrize(
     ("raw_status", "expected_status"),
     [
@@ -832,6 +833,7 @@ def test_mfp_fetch_open_orders_fails_closed_on_unknown_market():
     with pytest.raises(OperationalException, match="unknown market"):
         surface.fetch_open_orders()
 
+
 def test_mfp_cancel_order_reconciles_ambiguous_delete_with_direct_get():
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
@@ -897,6 +899,7 @@ def test_mfp_cancel_order_reconciliation_reports_actual_fill_race():
     result = surface.cancel_order("order-filled-race")
     assert result["status"] == "closed"
     assert result["filled"] == 0.01
+
 
 def test_mfp_fetch_open_orders_rejects_malformed_collection_response():
     from freqtrade.exceptions import OperationalException
