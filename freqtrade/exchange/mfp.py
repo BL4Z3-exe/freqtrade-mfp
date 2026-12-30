@@ -499,7 +499,11 @@ class _MfpCcxtSurface:
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
         if remaining_raw is None and "initial_size" in raw and "size" in raw:
             remaining_raw = raw.get("size")
-        remaining = max(0.0, amount - filled) if remaining_raw is None else max(0.0, float(remaining_raw))
+        # MFP may leave size/remaining_size stale in the terminal response.
+        # A terminal filled status is authoritative: no quantity remains open.
+        remaining = 0.0 if raw_status == "filled" else (
+            max(0.0, amount - filled) if remaining_raw is None else max(0.0, float(remaining_raw))
+        )
 
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
