@@ -11,6 +11,7 @@ import asyncio
 import logging
 import math
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 from freqtrade.exceptions import OperationalException
@@ -54,6 +55,33 @@ def _strict_rows(value: Any, resource: str) -> list[dict[str, Any]]:
     if any(not isinstance(item, dict) for item in value):
         raise OperationalException(f"MFP {resource} response contains a malformed row.")
     return value
+
+
+def _position_timestamp_ms(value: Any) -> int | None:
+    """Normalize MFP opened_at values to CCXT's millisecond timestamp."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise OperationalException("MFP position opened_at timestamp is invalid.")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        numeric = None
+    if numeric is not None:
+        if not math.isfinite(numeric) or numeric <= 0:
+            raise OperationalException("MFP position opened_at timestamp is invalid.")
+        # MFP may serialize Unix seconds or milliseconds depending on API version.
+        return int(numeric if numeric >= 100_000_000_000 else numeric * 1000)
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        timestamp = parsed.timestamp()
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise OperationalException("MFP position opened_at timestamp is invalid.") from exc
+    if not math.isfinite(timestamp) or timestamp <= 0:
+        raise OperationalException("MFP position opened_at timestamp is invalid.")
+    return int(timestamp * 1000)
 
 
 def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict[str, Any]:
@@ -116,7 +144,7 @@ def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict
         "maintenanceMargin": None,
         "marginMode": margin_mode,
         "notional": None,
-        "timestamp": raw.get("opened_at"),
+        "timestamp": _position_timestamp_ms(raw.get("opened_at")),
         "info": raw,
     }
     if not position["id"]:
@@ -386,6 +414,8 @@ class _MfpCcxtSurface:
         self.load_markets()
         output: list[dict[str, Any]] = []
         seen_market_ids: set[str] = set()
+        seen_position_ids: set[str] = set()
+        expected_account_id = getattr(self.client, "account_id", None)
         for raw in rows:
             position_status = str(raw.get("status") or "").lower()
             if position_status in {"closed", "liquidated", "settled"}:
@@ -395,6 +425,23 @@ class _MfpCcxtSurface:
                     f"MFP position {raw.get('id')!r} has unsupported or missing "
                     f"status {position_status!r}."
                 )
+            position_id = str(raw.get("id") or "")
+            if not position_id:
+                raise OperationalException("MFP returned an open position without an id.")
+            if position_id in seen_position_ids:
+                raise OperationalException("MFP returned a duplicate open position id.")
+            seen_position_ids.add(position_id)
+
+            raw_account_id = raw.get("account_id")
+            if (
+                expected_account_id
+                and raw_account_id is not None
+                and str(raw_account_id) != str(expected_account_id)
+            ):
+                raise OperationalException(
+                    "MFP returned an open position belonging to a different account."
+                )
+
             market_id = str(raw.get("market_id") or "")
             if market_id in seen_market_ids:
                 raise OperationalException(
@@ -407,6 +454,17 @@ class _MfpCcxtSurface:
                     f"MFP returned an open position for unknown market {market_id!r}; "
                     "refusing to hide unmanaged exposure."
                 )
+            for field in ("provider", "coin"):
+                reported = raw.get(field)
+                expected = market.get(field)
+                if reported is not None and expected is not None:
+                    left = str(reported).lower() if field == "provider" else str(reported).upper()
+                    right = str(expected).lower() if field == "provider" else str(expected).upper()
+                    if left != right:
+                        raise OperationalException(
+                            f"MFP position {position_id!r} has a {field} that conflicts "
+                            "with its market_id."
+                        )
             output.append(_normalize_position_row(raw, market))
         return [position for position in output if symbols is None or position["symbol"] in symbols]
 
