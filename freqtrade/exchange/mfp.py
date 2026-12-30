@@ -15,7 +15,7 @@ from typing import Any
 
 from freqtrade.exceptions import OperationalException
 from freqtrade.exchange.exchange import Exchange
-from freqtrade.exchange.mfp_client import MyFundedPerpsClient
+from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError, MyFundedPerpsClient
 from freqtrade.exchange.mfp_market_stream import MyFundedPerpsMarketStream
 from freqtrade.exchange.mfp_ohlcv import candle_events_to_ohlcv
 
@@ -592,7 +592,19 @@ class _MfpCcxtSurface:
     def cancel_order(
         self, order_id: str, symbol: str | None = None, params: dict | None = None
     ) -> dict:
-        result = _unwrap(self.client.cancel_order(order_id))
+        try:
+            result = _unwrap(self.client.cancel_order(order_id))
+        except MyFundedPerpsAPIError as exc:
+            if exc.recovery != "check_status":
+                raise
+            # DELETE may have reached MFP even when the response was lost.
+            # Resolve the existing order with a read-only GET; never retry DELETE.
+            reconciled = self.fetch_order(order_id, symbol=symbol, params=params)
+            if reconciled["status"] not in {"canceled", "expired", "closed", "open", "rejected"}:
+                raise OperationalException(
+                    f"MFP cancellation outcome for order {order_id} is unresolved."
+                ) from exc
+            return reconciled
         if not isinstance(result, dict):
             raise OperationalException(
                 f"MFP cancellation response for order {order_id} is invalid; "
