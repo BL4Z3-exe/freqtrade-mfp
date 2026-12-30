@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Self
 
 import websockets
 from websockets.exceptions import ConnectionClosed, WebSocketException
@@ -89,7 +89,7 @@ class MyFundedPerpsMarketStream:
                 future.set_exception(MyFundedPerpsMarketDataError("MFP market stream closed."))
         self._pending.clear()
 
-    async def __aenter__(self) -> MyFundedPerpsMarketStream:
+    async def __aenter__(self) -> Self:
         await self.connect()
         return self
 
@@ -107,6 +107,53 @@ class MyFundedPerpsMarketStream:
         async with self._write_lock:
             await self._socket.send(json.dumps(frame, separators=(",", ":")))
 
+    def _dispatch_frame(self, frame: dict[str, Any]) -> None:
+        frame_id = frame.get("id")
+        if isinstance(frame_id, int) and frame_id in self._pending:
+            future = self._pending.pop(frame_id)
+            if frame.get("op") == "err":
+                future.set_exception(MyFundedPerpsMarketDataError(str(frame.get("error"))))
+            else:
+                future.set_result(frame)
+            return
+
+        operation = frame.get("op")
+        if operation == "draining":
+            for subscription_queue in self._subscriptions.values():
+                subscription_queue.put_nowait(
+                    {
+                        "op": "stream_error",
+                        "error": (
+                            "MFP is draining this connection; reconnect and resubscribe."
+                        ),
+                    }
+                )
+            return
+        if operation == "sub_ok" and isinstance(frame_id, int):
+            topic = frame.get("sub")
+            if isinstance(topic, str):
+                self._subscription_topics[frame_id] = topic
+            target_queue = self._subscriptions.get(frame_id)
+            if target_queue is not None:
+                target_queue.put_nowait(frame)
+            return
+        if operation == "events":
+            topic = frame.get("sub")
+            for subscription_id, subscription_queue in self._subscriptions.items():
+                if self._subscription_topics.get(subscription_id) == topic:
+                    subscription_queue.put_nowait(frame)
+            return
+        if operation in {"snapshot_end", "sub_err", "end"} and isinstance(frame_id, int):
+            target_queue = self._subscriptions.get(frame_id)
+            if target_queue is not None:
+                target_queue.put_nowait(frame)
+
+    def _fail_pending_requests(self, error: MyFundedPerpsMarketDataError) -> None:
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(error)
+        self._pending.clear()
+
     async def _reader(self) -> None:
         try:
             async for raw in self._socket:
@@ -115,52 +162,15 @@ class MyFundedPerpsMarketStream:
                 except (TypeError, json.JSONDecodeError):
                     logger.warning("Ignoring malformed MFP market-data frame.")
                     continue
-                if not isinstance(frame, dict):
-                    continue
-                frame_id = frame.get("id")
-                if isinstance(frame_id, int) and frame_id in self._pending:
-                    future = self._pending.pop(frame_id)
-                    if frame.get("op") == "err":
-                        future.set_exception(MyFundedPerpsMarketDataError(str(frame.get("error"))))
-                    else:
-                        future.set_result(frame)
-                    continue
-                if frame.get("op") == "draining":
-                    for subscription_queue in self._subscriptions.values():
-                        subscription_queue.put_nowait(
-                            {
-                                "op": "stream_error",
-                                "error": "MFP is draining this connection; reconnect and resubscribe.",
-                            }
-                        )
-                    continue
-                if frame.get("op") == "sub_ok" and isinstance(frame_id, int):
-                    topic = frame.get("sub")
-                    if isinstance(topic, str):
-                        self._subscription_topics[frame_id] = topic
-                    target_queue = self._subscriptions.get(frame_id)
-                    if target_queue is not None:
-                        target_queue.put_nowait(frame)
-                elif frame.get("op") == "events":
-                    topic = frame.get("sub")
-                    for sub_id, queue in self._subscriptions.items():
-                        if self._subscription_topics.get(sub_id) == topic:
-                            queue.put_nowait(frame)
-                elif frame.get("op") in {"snapshot_end", "sub_err", "end"}:
-                    if isinstance(frame_id, int):
-                        target_queue = self._subscriptions.get(frame_id)
-                        if target_queue is not None:
-                            target_queue.put_nowait(frame)
+                if isinstance(frame, dict):
+                    self._dispatch_frame(frame)
         except asyncio.CancelledError:
             raise
         except (ConnectionClosed, WebSocketException, OSError) as exc:
             error = MyFundedPerpsMarketDataError(f"MFP market stream disconnected: {exc}")
-            for future in self._pending.values():
-                if not future.done():
-                    future.set_exception(error)
-            self._pending.clear()
-            for queue in self._subscriptions.values():
-                queue.put_nowait({"op": "stream_error", "error": str(error)})
+            self._fail_pending_requests(error)
+            for subscription_queue in self._subscriptions.values():
+                subscription_queue.put_nowait({"op": "stream_error", "error": str(error)})
         finally:
             # The next request must be able to establish a new socket after
             # the remote closes this one.
