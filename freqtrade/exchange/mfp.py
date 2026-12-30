@@ -39,6 +39,23 @@ def _rows(value: Any) -> list[dict[str, Any]]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def _strict_rows(value: Any, resource: str) -> list[dict[str, Any]]:
+    """Unwrap a documented collection response without hiding malformed rows."""
+    value = _unwrap(value)
+    if isinstance(value, dict):
+        for key in ("orders", "positions", "items", "results", "data"):
+            if isinstance(value.get(key), list):
+                value = value[key]
+                break
+        else:
+            raise OperationalException(f"MFP {resource} response is not a collection.")
+    if not isinstance(value, list):
+        raise OperationalException(f"MFP {resource} response is not a collection.")
+    if any(not isinstance(item, dict) for item in value):
+        raise OperationalException(f"MFP {resource} response contains a malformed row.")
+    return value
+
+
 def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict[str, Any]:
     """Validate and convert one canonical MFP position row into CCXT fields."""
     side = str(raw.get("side") or "").lower()
@@ -365,13 +382,19 @@ class _MfpCcxtSurface:
         self, symbols: list[str] | None = None, params: dict | None = None
     ) -> list[dict]:
         """Normalize the documented MFP one-way position schema for CCXT."""
-        rows = _rows(self.client.get_positions())
+        rows = _strict_rows(self.client.get_positions(), "positions")
         self.load_markets()
         output: list[dict[str, Any]] = []
         seen_market_ids: set[str] = set()
         for raw in rows:
-            if str(raw.get("status") or "open").lower() != "open":
+            position_status = str(raw.get("status") or "").lower()
+            if position_status in {"closed", "liquidated", "settled"}:
                 continue
+            if position_status != "open":
+                raise OperationalException(
+                    f"MFP position {raw.get('id')!r} has unsupported or missing "
+                    f"status {position_status!r}."
+                )
             market_id = str(raw.get("market_id") or "")
             if market_id in seen_market_ids:
                 raise OperationalException(
@@ -574,7 +597,10 @@ class _MfpCcxtSurface:
         params: dict | None = None,
     ) -> list[dict]:
         self.load_markets()
-        rows = _rows(self.client.get_orders(account_id=self.client.account_id, status="working"))
+        rows = _strict_rows(
+            self.client.get_orders(account_id=self.client.account_id, status="working"),
+            "working orders",
+        )
         result = []
         for raw in rows:
             market = self.markets_by_id.get(str(raw.get("market_id") or ""))
