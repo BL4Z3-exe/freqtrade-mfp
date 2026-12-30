@@ -74,9 +74,9 @@ jobs:
         env:
           MFP_LIVE_TRADING_API_KEY: ${{ secrets.MFP_LIVE_TRADING_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
-        run: python scripts/mfp_live_trading_preflight.py scripts/mfp_live_order_lifecycle_test.py
+        run: python scripts/mfp_live_trading_preflight.py
 
       - name: Check MFP integration for correctness
         run: |
           ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py scripts/mfp_live_order_lifecycle_test.py tests/exchange/test_mfp_*.py
-          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py
+          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py scripts/mfp_live_order_lifecycle_test.py
