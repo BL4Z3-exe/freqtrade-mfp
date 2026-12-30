@@ -42,11 +42,19 @@ jobs:
       - name: Install runtime dependencies
         run: python -m pip install --disable-pip-version-check httpx
 
+      - name: Mask account identifier
+        run: echo "::add-mask::${{ vars.MFP_LIVE_ACCOUNT_ID }}"
+
+      - name: Verify local MFP client import before any live call
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -c "from freqtrade.exchange.mfp_client import MyFundedPerpsClient; print('MFP client import OK')"
+
       - name: Run the explicitly approved live lifecycle test
         env:
           MFP_LIVE_TRADING_API_KEY: ${{ secrets.MFP_LIVE_TRADING_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ vars.MFP_LIVE_ACCOUNT_ID }}
           MFP_LIVE_TEST_APPROVED: ${{ inputs.approve_live_test }}
           MFP_LIVE_TEST_CONFIRMATION: ${{ inputs.confirmation }}
-          PYTHONPATH: .
+          PYTHONPATH: ${{ github.workspace }}
         run: python scripts/mfp_live_order_lifecycle_test.py
