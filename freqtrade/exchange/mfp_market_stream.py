@@ -107,46 +107,55 @@ class MyFundedPerpsMarketStream:
         async with self._write_lock:
             await self._socket.send(json.dumps(frame, separators=(",", ":")))
 
+    def _dispatch_pending_frame(self, frame_id: int, frame: dict[str, Any]) -> None:
+        future = self._pending.pop(frame_id)
+        if frame.get("op") == "err":
+            future.set_exception(MyFundedPerpsMarketDataError(str(frame.get("error"))))
+        else:
+            future.set_result(frame)
+
+    def _broadcast_stream_error(self) -> None:
+        for subscription_queue in self._subscriptions.values():
+            subscription_queue.put_nowait(
+                {
+                    "op": "stream_error",
+                    "error": "MFP is draining this connection; reconnect and resubscribe.",
+                }
+            )
+
+    def _handle_subscription_ack(self, frame_id: int, frame: dict[str, Any]) -> None:
+        topic = frame.get("sub")
+        if isinstance(topic, str):
+            self._subscription_topics[frame_id] = topic
+        target_queue = self._subscriptions.get(frame_id)
+        if target_queue is not None:
+            target_queue.put_nowait(frame)
+
+    def _broadcast_topic_events(self, frame: dict[str, Any]) -> None:
+        topic = frame.get("sub")
+        for subscription_id, subscription_queue in self._subscriptions.items():
+            if self._subscription_topics.get(subscription_id) == topic:
+                subscription_queue.put_nowait(frame)
+
+    def _handle_subscription_terminal(self, frame_id: int, frame: dict[str, Any]) -> None:
+        target_queue = self._subscriptions.get(frame_id)
+        if target_queue is not None:
+            target_queue.put_nowait(frame)
+
     def _dispatch_frame(self, frame: dict[str, Any]) -> None:
         frame_id = frame.get("id")
         if isinstance(frame_id, int) and frame_id in self._pending:
-            future = self._pending.pop(frame_id)
-            if frame.get("op") == "err":
-                future.set_exception(MyFundedPerpsMarketDataError(str(frame.get("error"))))
-            else:
-                future.set_result(frame)
+            self._dispatch_pending_frame(frame_id, frame)
             return
-
         operation = frame.get("op")
         if operation == "draining":
-            for subscription_queue in self._subscriptions.values():
-                subscription_queue.put_nowait(
-                    {
-                        "op": "stream_error",
-                        "error": (
-                            "MFP is draining this connection; reconnect and resubscribe."
-                        ),
-                    }
-                )
-            return
-        if operation == "sub_ok" and isinstance(frame_id, int):
-            topic = frame.get("sub")
-            if isinstance(topic, str):
-                self._subscription_topics[frame_id] = topic
-            target_queue = self._subscriptions.get(frame_id)
-            if target_queue is not None:
-                target_queue.put_nowait(frame)
-            return
-        if operation == "events":
-            topic = frame.get("sub")
-            for subscription_id, subscription_queue in self._subscriptions.items():
-                if self._subscription_topics.get(subscription_id) == topic:
-                    subscription_queue.put_nowait(frame)
-            return
-        if operation in {"snapshot_end", "sub_err", "end"} and isinstance(frame_id, int):
-            target_queue = self._subscriptions.get(frame_id)
-            if target_queue is not None:
-                target_queue.put_nowait(frame)
+            self._broadcast_stream_error()
+        elif operation == "sub_ok" and isinstance(frame_id, int):
+            self._handle_subscription_ack(frame_id, frame)
+        elif operation == "events":
+            self._broadcast_topic_events(frame)
+        elif operation in {"snapshot_end", "sub_err", "end"} and isinstance(frame_id, int):
+            self._handle_subscription_terminal(frame_id, frame)
 
     def _fail_pending_requests(self, error: MyFundedPerpsMarketDataError) -> None:
         for future in self._pending.values():
