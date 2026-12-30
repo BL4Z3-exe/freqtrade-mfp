@@ -683,3 +683,115 @@ def test_mfp_order_normalization_handles_fill_aliases_and_iso_timestamp():
     assert order["average"] == "64000"
     assert order["timestamp"] == 1798538400000
     assert order["reduceOnly"] is True
+
+@pytest.mark.parametrize(
+    ("raw_status", "expected_status"),
+    [
+        ("filled", "closed"),
+        ("partially_filled", "open"),
+        ("resting", "open"),
+        ("cancel_requested", "open"),
+        ("canceled", "canceled"),
+        ("cancelled", "canceled"),
+        ("expired", "expired"),
+        ("rejected", "rejected"),
+        ("failed", "rejected"),
+    ],
+)
+def test_mfp_order_lifecycle_status_mapping_is_explicit(raw_status, expected_status):
+    order = _MfpCcxtSurface._normalize_order(
+        {
+            "id": "order-lifecycle",
+            "side": "buy",
+            "status": raw_status,
+            "initial_size": "0.010",
+            "filled_size": "0.004" if raw_status != "filled" else "0.010",
+            "size": "0.006" if raw_status not in {"filled"} else "0",
+            "fill_price": "65000" if raw_status == "filled" else None,
+        },
+        {"symbol": "BTC/USDT:USDT"},
+    )
+    assert order["status"] == expected_status
+    assert order["amount"] == 0.01
+    assert order["filled"] == (0.01 if raw_status == "filled" else 0.004)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"id": "x", "side": "buy", "status": "mystery", "initial_size": "1"},
+        {"id": "x", "side": "buy", "status": "open", "initial_size": "1"},
+        {"id": "x", "side": "hold", "status": "resting", "initial_size": "1"},
+        {"id": "x", "side": "buy", "status": "resting", "initial_size": "NaN"},
+        {"id": "x", "side": "buy", "status": "resting", "initial_size": "1", "filled_size": "-1"},
+        {"id": "x", "side": "buy", "status": "resting", "initial_size": "1", "filled_size": "2"},
+        {"id": "x", "side": "buy", "status": "resting", "initial_size": "1", "size": "2"},
+        {"id": "x", "side": "buy", "status": "resting", "initial_size": "0"},
+    ],
+)
+def test_mfp_order_normalization_rejects_unknown_or_invalid_lifecycle_data(raw):
+    import pytest
+
+    from freqtrade.exceptions import OperationalException
+
+    with pytest.raises(OperationalException):
+        _MfpCcxtSurface._normalize_order(raw, {"symbol": "BTC/USDT:USDT"})
+
+
+def test_mfp_cancel_order_rejects_non_object_acknowledgement():
+    import pytest
+
+    from freqtrade.exceptions import OperationalException
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type("Client", (), {"cancel_order": lambda self, order_id: None})()
+    with pytest.raises(OperationalException, match="response.*invalid"):
+        surface.cancel_order("order-1")
+
+
+def test_mfp_cancel_order_rejects_mismatched_order_id():
+    import pytest
+
+    from freqtrade.exceptions import OperationalException
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {"cancel_order": lambda self, order_id: {"data": {"id": "other-order", "canceled": True}}},
+    )()
+    with pytest.raises(OperationalException, match="different order id"):
+        surface.cancel_order("order-1")
+
+
+def test_mfp_fetch_open_orders_fails_closed_on_unknown_market():
+    import pytest
+
+    from freqtrade.exceptions import OperationalException
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {
+            "account_id": "account-1",
+            "get_orders": lambda self, **kwargs: {
+                "data": [
+                    {
+                        "id": "unmanaged-order",
+                        "market_id": "unknown|BTCUSDT",
+                        "side": "buy",
+                        "status": "resting",
+                        "initial_size": "0.01",
+                        "size": "0.01",
+                    }
+                ]
+            },
+        },
+    )()
+    surface.markets = {"BTC/USDT:USDT": {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT"}}
+    surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
+    surface.symbols = list(surface.markets)
+    with pytest.raises(OperationalException, match="unknown market"):
+        surface.fetch_open_orders()
+
