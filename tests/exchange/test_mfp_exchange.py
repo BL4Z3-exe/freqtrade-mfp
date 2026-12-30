@@ -866,3 +866,57 @@ def test_mfp_cancel_order_reconciliation_reports_actual_fill_race():
     assert result["status"] == "closed"
     assert result["filled"] == 0.01
 
+def test_mfp_fetch_open_orders_rejects_malformed_collection_response():
+    from freqtrade.exceptions import OperationalException
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = type(
+        "Client",
+        (),
+        {"account_id": "account-1", "get_orders": lambda self, **kwargs: {"data": {"unexpected": []}}},
+    )()
+    surface.markets = {"BTC/USDT:USDT": {"id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT"}}
+    surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
+    surface.symbols = list(surface.markets)
+    with pytest.raises(OperationalException, match="not a collection"):
+        surface.fetch_open_orders()
+
+
+def test_mfp_fetch_positions_rejects_malformed_collection_response():
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-1",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
+    surface.client.get_positions = lambda: {"data": {"unexpected": []}}
+    with pytest.raises(OperationalException, match="not a collection"):
+        surface.fetch_positions()
+
+
+def test_mfp_fetch_positions_rejects_unknown_status_instead_of_dropping_row():
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-unknown-status",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "pending-close-maybe",
+        }
+    )
+    with pytest.raises(OperationalException, match="unsupported or missing status"):
+        surface.fetch_positions()
+
