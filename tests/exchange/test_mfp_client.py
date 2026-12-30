@@ -454,6 +454,85 @@ def test_position_close_timeout_is_ambiguous_and_never_retried():
         )
         with pytest.raises(MyFundedPerpsAPIError) as exc:
             client.close_position("position-1", expected_price=50000, idempotency_key="close-once")
+        assert exc.value.recovery == "manual_reconciliation"
+        # One POST plus one read-only lookup; the close is never replayed.
+        assert transport.request.call_count == 2
+        assert transport.request.call_args_list[0].args[:2] == (
+            "POST",
+            "/v1/positions/position-1/close",
+        )
+        assert transport.request.call_args_list[1].args[:2] == ("GET", "/v1/orders")
+        client.close()
+
+def test_position_close_recovers_ambiguous_post_by_stable_client_order_id():
+    import httpx
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        request = httpx.Request(
+            "POST", "https://developers.myfundedperpetuals.com/v1/positions/position-1/close"
+        )
+        transport.request.side_effect = [
+            httpx.ConnectError("connection dropped after request", request=request),
+            _response(
+                {
+                    "data": [
+                        {
+                            "id": "close-order-9",
+                            "client_order_id": "gitpro-close-9",
+                            "market_id": "binance|BTCUSDT",
+                            "status": "filled",
+                            "side": "sell",
+                            "initial_size": "0.001",
+                            "filled_size": "0.001",
+                            "size": "0",
+                        }
+                    ]
+                }
+            ),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_live_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        result = client.close_position(
+            "position-1",
+            expected_price=50000,
+            client_order_id="gitpro-close-9",
+        )
+        assert result["data"]["id"] == "close-order-9"
+        assert transport.request.call_count == 2
+        post_call, lookup_call = transport.request.call_args_list
+        assert post_call.args[:2] == ("POST", "/v1/positions/position-1/close")
+        assert post_call.kwargs["json"]["client_order_id"] == "gitpro-close-9"
+        assert lookup_call.args[:2] == ("GET", "/v1/orders")
+        assert lookup_call.kwargs["params"]["client_order_id"] == "gitpro-close-9"
+        client.close()
+
+
+def test_mutating_http_5xx_requires_status_reconciliation():
+    import httpx
+
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        response = Mock()
+        response.status_code = 503
+        response.text = '{"error":{"message":"temporarily unavailable"}}'
+        response.headers = {"X-Request-Id": "mfp-503"}
+        response.json.return_value = {"error": {"message": "temporarily unavailable"}}
+        transport.request.side_effect = httpx.HTTPStatusError(
+            "server error", request=Mock(), response=response
+        )
+        client = MyFundedPerpsClient(
+            api_key="fp_live_example",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError) as exc:
+            client.cancel_order("order-503")
         assert exc.value.recovery == "check_status"
         assert transport.request.call_count == 1
         client.close()
+
