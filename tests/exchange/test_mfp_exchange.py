@@ -287,8 +287,15 @@ def test_reduce_only_close_uses_the_single_net_position():
         closed_position_id = None
         closed_size = None
 
-        def close_position(self, position_id, size=None):
+        def get_quote(self, market_id, side, size):
+            return {"data": {"mid": 50000}}
+
+        def close_position(
+            self, position_id, expected_price, size=None,
+            idempotency_key=None, client_order_id=None
+        ):
             self.closed_position_id = position_id
+            self.expected_price = expected_price
             self.closed_size = size
             return {"id": "close-1", "status": "filled", "size": size, "side": "sell"}
 
@@ -313,6 +320,7 @@ def test_reduce_only_close_uses_the_single_net_position():
     )
     assert surface.client.closed_position_id == "long-position"
     assert surface.client.closed_size == 0.01
+    assert surface.client.expected_price == 50000
     assert result["id"] == "close-1"
 
 
