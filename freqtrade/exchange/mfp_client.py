@@ -12,6 +12,7 @@ import os
 from typing import Any, Self
 from uuid import uuid4
 
+import ccxt
 import httpx
 
 
@@ -19,7 +20,7 @@ LIVE_API_URL = "https://developers.myfundedperpetuals.com"
 SANDBOX_API_URL = "https://sandbox.myfundedperpetuals.com"
 
 
-class MyFundedPerpsAPIError(Exception):
+class MyFundedPerpsAPIError(ccxt.ExchangeError):
     """Raised when the MyFundedPerps API returns an error."""
 
     def __init__(
