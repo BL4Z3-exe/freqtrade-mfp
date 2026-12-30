@@ -210,9 +210,11 @@ def main() -> int:
             "id": position_id, "side": "long", "size": position_size
         }
         report["writes_attempted"] += 1
+        # MFP defines an omitted size as a full close. Supplying the
+        # entire current size is not the full-close contract; size is only
+        # supplied when intentionally requesting a partial close.
         close_response = client.close_position(
             position_id=position_id,
-            size=position_size,
             idempotency_key=close_order_id,
             client_order_id=close_order_id,
         )
