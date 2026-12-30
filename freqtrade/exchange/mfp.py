@@ -708,7 +708,8 @@ class _MfpAsyncSurface:
     def __getattr__(self, name: str) -> Any:
         # Share the normalized market catalogue and client without inheriting
         # synchronous method signatures that the async facade must override.
-        return getattr(self._sync, name)
+        sync_surface = object.__getattribute__(self, "_sync")
+        return getattr(sync_surface, name)
 
     async def close(self) -> None:
         if self._stream is not None:
