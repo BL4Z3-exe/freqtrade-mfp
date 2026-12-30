@@ -130,8 +130,8 @@ class MyFundedPerpsMarketStream:
                         future.set_result(frame)
                     continue
                 if frame.get("op") == "draining":
-                    for queue in self._subscriptions.values():
-                        queue.put_nowait({
+                    for subscription_queue in self._subscriptions.values():
+                        subscription_queue.put_nowait({}
                             "op": "stream_error",
                             "error": "MFP is draining this connection; reconnect and resubscribe.",
                         })
@@ -140,9 +140,9 @@ class MyFundedPerpsMarketStream:
                     topic = frame.get("sub")
                     if isinstance(topic, str):
                         self._subscription_topics[frame_id] = topic
-                    queue = self._subscriptions.get(frame_id)
-                    if queue:
-                        queue.put_nowait(frame)
+                    target_queue = self._subscriptions.get(frame_id)
+                    if target_queue is not None:
+                        target_queue.put_nowait(frame)
                 elif frame.get("op") == "events":
                     topic = frame.get("sub")
                     for sub_id, queue in self._subscriptions.items():
@@ -150,9 +150,9 @@ class MyFundedPerpsMarketStream:
                             queue.put_nowait(frame)
                 elif frame.get("op") in {"snapshot_end", "sub_err", "end"}:
                     if isinstance(frame_id, int):
-                        queue = self._subscriptions.get(frame_id)
-                        if queue:
-                            queue.put_nowait(frame)
+                        target_queue = self._subscriptions.get(frame_id)
+                        if target_queue is not None:
+                            target_queue.put_nowait(frame)
         except asyncio.CancelledError:
             raise
         except (ConnectionClosed, WebSocketException, OSError) as exc:
