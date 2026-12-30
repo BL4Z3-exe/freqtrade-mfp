@@ -1,4 +1,4 @@
-name: Temporary full Mypy verification
+name: Temporary full Mypy verification (run)
 
 on:
   push:
