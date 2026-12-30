@@ -209,14 +209,21 @@ def main() -> int:
         report["position_before_close"] = {
             "id": position_id, "side": "long", "size": position_size
         }
+        # The documented close endpoint requires an expected market price.
+        # Obtain a fresh executable SELL quote for this exact long size; omit
+        # size from the close payload to request a full close.
+        close_quote = unwrap(client.get_quote(MARKET_ID, "sell", position_size))
+        if not isinstance(close_quote, dict) or close_quote.get("fillable") is False:
+            raise RuntimeError("Fresh BTC sell quote is unavailable or not fillable; refusing close.")
+        close_mid = number(close_quote.get("mid"), "close quote midpoint")
+        report["close_quote_mid"] = close_mid
         report["writes_attempted"] += 1
-        # MFP defines an omitted size as a full close. Supplying the
-        # entire current size is not the full-close contract; size is only
-        # supplied when intentionally requesting a partial close.
         close_response = client.close_position(
             position_id=position_id,
+            expected_price=close_mid,
             idempotency_key=close_order_id,
             client_order_id=close_order_id,
+            order_type="market",
         )
         report["close_response"] = unwrap(close_response)
         for _ in range(18):
