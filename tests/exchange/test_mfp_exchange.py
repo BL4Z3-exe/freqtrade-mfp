@@ -730,6 +730,23 @@ def test_mfp_order_lifecycle_status_mapping_is_explicit(raw_status, expected_sta
         {"id": "x", "side": "buy", "status": "resting", "initial_size": "1", "filled_size": "2"},
         {"id": "x", "side": "buy", "status": "resting", "initial_size": "1", "size": "2"},
         {"id": "x", "side": "buy", "status": "resting", "initial_size": "0"},
+        {
+            "id": "x",
+            "side": "buy",
+            "status": "resting",
+            "initial_size": "1",
+            "filled_size": "1",
+            "size": "0",
+        },
+        {
+            "id": "x",
+            "side": "buy",
+            "status": "filled",
+            "initial_size": "1",
+            "filled_size": "1",
+            "size": "0",
+            "fill_price": "NaN",
+        },
     ],
 )
 def test_mfp_order_normalization_rejects_unknown_or_invalid_lifecycle_data(raw):
