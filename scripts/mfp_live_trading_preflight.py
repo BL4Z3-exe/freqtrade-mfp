@@ -91,7 +91,9 @@ def _validate_market(client: MyFundedPerpsClient, account_id: str) -> dict[str, 
     ):
         raise ValueError("The approved 0.001 BTC test size does not satisfy the market size rules.")
     if max_leverage < TEST_LEVERAGE:
-        raise ValueError("The market/account maximum leverage is below the approved 1x test leverage.")
+        raise ValueError(
+            "The market/account maximum leverage is below the approved 1x test leverage."
+        )
     return {
         "size_step": size_step,
         "min_size": min_size,
