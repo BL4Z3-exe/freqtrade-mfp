@@ -5,12 +5,12 @@ fail() { printf '[termux-install] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$(uname -m)" == "aarch64" ]] || fail "Expected 64-bit ARM (aarch64)."
 command -v apt-get >/dev/null 2>&1 || fail "Run inside Ubuntu via proot-distro, not directly in Termux."
 . /etc/os-release
-[[ "\${ID:-}" == "ubuntu" && "\${VERSION_ID:-}" == "24.04" ]] || fail "Targets Ubuntu 24.04 only."
+[[ "${ID:-}" == "ubuntu" && "${VERSION_ID:-}" == "24.04" ]] || fail "Targets Ubuntu 24.04 only."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends build-essential cmake curl git libatlas-base-dev libffi-dev libgfortran5 libopenblas-dev libssl-dev pkg-config python3.12 python3.12-dev python3.12-venv python3-pip libta-lib0 libta-lib-dev
-ROOT="\${FREQTRADE_DIR:-$HOME/freqtrade-mfp}"
-BRANCH="\${FREQTRADE_BRANCH:-gitpro-mfp}"
+apt-get install -y --no-install-recommends build-essential cmake curl git libatlas-base-dev libffi-dev libgfortran5 libopenblas-dev libssl-dev pkg-config python3.12 python3.12-dev python3.12-venv python3-pip
+ROOT="${FREQTRADE_DIR:-$HOME/freqtrade-mfp}"
+BRANCH="${FREQTRADE_BRANCH:-gitpro-mfp}"
 if [[ ! -d "$ROOT/.git" ]]; then
   git clone --branch "$BRANCH" --single-branch https://github.com/BL4Z3-exe/freqtrade-mfp.git "$ROOT"
 else
