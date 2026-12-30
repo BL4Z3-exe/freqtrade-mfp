@@ -117,6 +117,18 @@ def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict
         raise OperationalException(
             f"MFP position {raw.get('id')!r} has unsupported margin_mode {margin_mode!r}."
         )
+    isolated_margin_extra = raw.get("isolated_margin_extra")
+    if isolated_margin_extra is not None:
+        try:
+            isolated_margin_extra = float(isolated_margin_extra)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise OperationalException(
+                f"MFP position {raw.get('id')!r} has invalid isolated_margin_extra."
+            ) from exc
+        if not math.isfinite(isolated_margin_extra) or isolated_margin_extra < 0:
+            raise OperationalException(
+                f"MFP position {raw.get('id')!r} has invalid isolated_margin_extra."
+            )
     liquidation_price = raw.get("liquidation_price")
     if liquidation_price is not None:
         try:
@@ -139,6 +151,7 @@ def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict
         "markPrice": None,
         "unrealizedPnl": None,
         "leverage": leverage,
+        "collateral": None,
         "liquidationPrice": liquidation_price,
         "initialMargin": None,
         "maintenanceMargin": None,
@@ -435,7 +448,7 @@ class _MfpCcxtSurface:
             raw_account_id = raw.get("account_id")
             if (
                 expected_account_id
-                and raw_account_id is not None
+                and "account_id" in raw
                 and str(raw_account_id) != str(expected_account_id)
             ):
                 raise OperationalException(
