@@ -199,9 +199,10 @@ The position adapter is hardened for Freqtrade's fetch_positions contract:
 - The full position set is validated before the optional symbol filter is
   applied, so a malformed or unmanaged position on another market cannot be
   hidden by a pair-specific request.
-- Mark price, unrealized PnL, notional, and margin values that are not present
-  in the documented position response remain None; the adapter does not
-  fabricate them.
+- Mark price, unrealized PnL, notional, collateral, initial margin, and
+  maintenance margin values that are not present in the documented position
+  response remain None; the adapter does not fabricate them. Optional
+  isolated_margin_extra is validated as finite and non-negative.
 
 Deterministic tests cover cross-account rows, provider/coin mismatches,
 timestamp variants and malformed timestamps, invalid side/size/status,
