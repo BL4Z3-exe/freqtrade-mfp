@@ -295,7 +295,14 @@ class MyFundedPerpsClient:
                 raise
             # The close endpoint creates an order. Recover it by the stable
             # client id instead of ever repeating a possibly accepted close.
-            recovered = self.get_orders(client_order_id=stable_client_order_id)
+            try:
+                recovered = self.get_orders(client_order_id=stable_client_order_id)
+            except MyFundedPerpsAPIError as lookup_exc:
+                raise MyFundedPerpsAPIError(
+                    "MFP position-close outcome is unknown and read-only order "
+                    "reconciliation failed. Manual reconciliation is required.",
+                    recovery="manual_reconciliation",
+                ) from lookup_exc
             rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
             if isinstance(rows, dict):
                 rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
@@ -420,7 +427,14 @@ class MyFundedPerpsClient:
         except MyFundedPerpsAPIError as exc:
             if exc.recovery != "check_status":
                 raise
-            recovered = self.get_orders(client_order_id=client_order_id)
+            try:
+                recovered = self.get_orders(client_order_id=client_order_id)
+            except MyFundedPerpsAPIError as lookup_exc:
+                raise MyFundedPerpsAPIError(
+                    "MFP order submission outcome is unknown and read-only "
+                    "order reconciliation failed. Manual reconciliation is required.",
+                    recovery="manual_reconciliation",
+                ) from lookup_exc
             rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
             if isinstance(rows, dict):
                 rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
