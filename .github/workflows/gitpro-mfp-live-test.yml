@@ -39,8 +39,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install runtime dependencies
-        run: python -m pip install --disable-pip-version-check httpx
+      - name: Install Freqtrade runtime dependencies
+        run: python -m pip install --disable-pip-version-check -e .
 
       - name: Mask account identifier
         run: echo "::add-mask::${{ vars.MFP_LIVE_ACCOUNT_ID }}"
