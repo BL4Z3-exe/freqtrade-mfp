@@ -501,11 +501,13 @@ class _MfpCcxtSurface:
             quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
             if not isinstance(quote, dict):
                 raise OperationalException("MFP close quote response is invalid.")
-            expected_price = quote.get("mid")
+            expected_price_raw = quote.get("mid")
+            if expected_price_raw is None:
+                raise OperationalException("MFP close quote is missing a valid midpoint.")
             try:
-                expected_price = float(expected_price)
+                expected_price = float(expected_price_raw)
             except (TypeError, ValueError) as exc:
-                raise OperationalException("MFP close quote is missing a valid midpoint.") from exc
+                raise OperationalException("MFP close quote midpoint is not numeric.") from exc
             if not math.isfinite(expected_price) or expected_price <= 0:
                 raise OperationalException("MFP close quote midpoint is invalid.")
             response = _unwrap(
@@ -736,7 +738,7 @@ class _MfpAsyncSurface:
         # Serialize socket creation; history requests then multiplex over one
         # connection on Freqtrade's async event loop.
         await self.load_markets()
-        market = self._sync.markets.get(symbol)
+        market = self.markets.get(symbol)
         if market is None:
             raise OperationalException(f"Unknown MFP pair: {symbol}")
         async with self._stream_lock:
