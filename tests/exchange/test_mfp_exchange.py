@@ -560,6 +560,65 @@ def test_mfp_position_contract_size_converts_market_units_to_contracts():
     assert position["marginMode"] == "isolated"
 
 
+def test_mfp_fetch_positions_returns_empty_for_flat_account():
+    surface = _position_surface({})
+    surface.client.get_positions = lambda: {"data": []}
+    assert surface.fetch_positions() == []
+
+
+def test_mfp_fetch_positions_ignores_documented_terminal_position_rows():
+    surface = _position_surface(
+        {
+            "id": "closed-position",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "closed",
+        }
+    )
+    assert surface.fetch_positions() == []
+
+
+def test_mfp_symbol_filter_does_not_hide_unmanaged_positions():
+    from freqtrade.exceptions import OperationalException
+
+    position = {
+        "id": "position-unknown-other-pair",
+        "market_id": "bybit|ETHUSDT",
+        "side": "long",
+        "size": "0.1",
+        "entry_price": "3000",
+        "leverage": "2",
+        "margin_mode": "cross",
+        "status": "open",
+    }
+    surface = _position_surface(position)
+    with pytest.raises(OperationalException, match="unknown market"):
+        surface.fetch_positions(["BTC/USDT:USDT"])
+
+
+def test_mfp_symbol_filter_returns_only_the_requested_market():
+    surface = _position_surface(
+        {
+            "id": "position-btc",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
+    assert [p["symbol"] for p in surface.fetch_positions(["BTC/USDT:USDT"])] == [
+        "BTC/USDT:USDT"
+    ]
+    assert surface.fetch_positions(["ETH/USDT:USDT"]) == []
+
+
 def test_mfp_position_rejects_missing_or_unsupported_side():
     import pytest
 
