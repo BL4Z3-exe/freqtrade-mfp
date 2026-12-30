@@ -58,7 +58,7 @@ def _select_account(client: MyFundedPerpsClient, requested_account: str | None) 
         selected = accounts
     else:
         raise ValueError(
-            "Set repository variable MFP_LIVE_ACCOUNT_ID to select exactly one account."
+            "Set repository secret MFP_LIVE_ACCOUNT_ID to select exactly one account."
         )
     if len(selected) != 1 or not selected[0].get("id"):
         raise ValueError("The configured live account is not visible to the trading API key.")
@@ -132,7 +132,6 @@ def _run_preflight(client: MyFundedPerpsClient, requested_account: str | None) -
         "verification": "PASS",
         "environment": "live",
         "credential": "trade-enabled key authenticated; GET-only preflight",
-        "account_id": account_id,
         "market_id": MARKET_ID,
         "approved_test": {
             "side": "buy",
