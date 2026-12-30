@@ -739,10 +739,21 @@ class _MfpCcxtSurface:
                     f"MFP order {order_id!r} is marked filled without fill evidence."
                 )
 
-        if status == "open" and remaining == 0 and filled < amount:
+        if status == "open" and (remaining <= 0 or filled >= amount):
             raise OperationalException(
-                f"MFP order {order_id!r} is working but has no remaining quantity."
+                f"MFP order {order_id!r} is marked working with no executable remainder."
             )
+        if fill_price is not None:
+            try:
+                normalized_fill_price = float(fill_price)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise OperationalException(
+                    f"MFP order {order_id!r} has an invalid fill price."
+                ) from exc
+            if not math.isfinite(normalized_fill_price) or normalized_fill_price <= 0:
+                raise OperationalException(
+                    f"MFP order {order_id!r} has an invalid fill price."
+                )
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
