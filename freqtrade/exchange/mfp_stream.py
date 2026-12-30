@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 import os
-import random
+import secrets
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -79,7 +79,7 @@ class MyFundedPerpsStream:
                 if not self.reconnect:
                     return
                 # A clean server-side close must not create a tight reconnect loop.
-                delay = min(self.max_backoff, 2**attempt) + random.uniform(0, 0.5)
+                delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
                 attempt += 1
                 await asyncio.sleep(delay)
             except (ConnectionClosed, WebSocketException, OSError) as exc:
