@@ -30,14 +30,27 @@ def _list(payload: Any, label: str) -> list[dict[str, Any]]:
 
 
 def _safe_position(position: dict[str, Any]) -> dict[str, Any]:
-    required = {"id", "market_id", "side", "size", "entry_price", "leverage", "margin_mode", "status"}
+    required = {
+        "id",
+        "market_id",
+        "side",
+        "size",
+        "entry_price",
+        "leverage",
+        "margin_mode",
+        "status",
+    }
     missing = sorted(required - position.keys())
     if missing:
         raise ValueError(f"Position response is missing fields: {missing}")
     side = str(position["side"]).lower()
     status = str(position["status"]).lower()
     margin_mode = str(position["margin_mode"]).lower()
-    if side not in {"long", "short"} or status != "open" or margin_mode not in {"cross", "isolated"}:
+    if (
+        side not in {"long", "short"}
+        or status != "open"
+        or margin_mode not in {"cross", "isolated"}
+    ):
         raise ValueError("Position response contains an unsupported side/status/margin_mode.")
     try:
         size, entry, leverage = (float(position[k]) for k in ("size", "entry_price", "leverage"))
@@ -73,7 +86,9 @@ def main() -> int:
         with MyFundedPerpsClient(api_key=api_key) as client:
             accounts = _list(client.get_accounts(), "/v1/accounts")
             if not accounts:
-                raise ValueError("Authentication succeeded but no accounts are visible to this key.")
+                raise ValueError(
+                    "Authentication succeeded but no accounts are visible to this key."
+                )
             if requested_account:
                 selected = [a for a in accounts if str(a.get("id")) == requested_account]
                 if not selected:
@@ -91,31 +106,45 @@ def main() -> int:
                 markets = [p["market_id"] for p in safe_positions]
                 if len(markets) != len(set(markets)):
                     raise ValueError(f"Duplicate open positions found for account {account_id}.")
-                report.append({
-                    "account_id": account_id,
-                    "positions_count": len(safe_positions),
-                    "positions": safe_positions,
-                })
+                report.append(
+                    {
+                        "account_id": account_id,
+                        "positions_count": len(safe_positions),
+                        "positions": safe_positions,
+                    }
+                )
 
-            print(json.dumps({
-                "authentication": "success",
-                "environment": "live",
-                "access_mode": "read-only verification",
-                "accounts_checked": len(report),
-                "accounts": report,
-                "position_model": "one-way/net-position (MFP API contract)",
-                "hedge_mode": False,
-                "write_requests_sent": 0,
-                "verification": "PASS",
-            }, indent=2, sort_keys=True))
+            print(
+                json.dumps(
+                    {
+                        "authentication": "success",
+                        "environment": "live",
+                        "access_mode": "read-only verification",
+                        "accounts_checked": len(report),
+                        "accounts": report,
+                        "position_model": "one-way/net-position (MFP API contract)",
+                        "hedge_mode": False,
+                        "write_requests_sent": 0,
+                        "verification": "PASS",
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
             return 0
     except Exception as exc:
-        print(json.dumps({
-            "verification": "FAIL",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-            "write_requests_sent": 0,
-        }, indent=2), file=sys.stderr)
+        print(
+            json.dumps(
+                {
+                    "verification": "FAIL",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "write_requests_sent": 0,
+                },
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
         return 1
 
 

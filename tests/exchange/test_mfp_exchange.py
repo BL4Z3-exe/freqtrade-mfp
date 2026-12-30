@@ -52,7 +52,6 @@ def test_mfp_order_normalization_preserves_partial_fill():
     assert order["remaining"] == 0.006
 
 
-
 def test_real_exchange_resolver_initializes_mfp_and_syncs_markets(default_conf, mocker):
     class FakeMfpClient:
         instances = []
@@ -132,7 +131,7 @@ def test_official_market_catalogue_flags_are_respected():
                         "reduce_only": True,
                     }
                 ]
-            }
+            },
         },
     )()
     surface.markets = {}
@@ -141,7 +140,6 @@ def test_official_market_catalogue_flags_are_respected():
     market = surface.load_markets()["BTC/USDT:USDT"]
     assert market["active"] is True
     assert market["reduce_only"] is True
-
 
 
 def test_mfp_balance_reads_nested_risk_snapshot():
@@ -168,6 +166,7 @@ def test_mfp_balance_reads_nested_risk_snapshot():
 
 def test_mfp_balance_does_not_treat_equity_as_free_when_available_is_missing():
     import pytest
+
     from freqtrade.exceptions import OperationalException
 
     surface = object.__new__(_MfpCcxtSurface)
@@ -202,9 +201,7 @@ def test_mfp_balance_derives_free_from_realized_balance_not_equity():
         },
     )()
     # available_balance is missing, so the only safe derivation is balance - margin_used.
-    assert surface.fetch_balance()["USD"] == {
-        "free": 800.0, "used": 200.0, "total": 1200.0
-    }
+    assert surface.fetch_balance()["USD"] == {"free": 800.0, "used": 200.0, "total": 1200.0}
 
 
 def test_async_surface_reuses_one_market_stream(monkeypatch):
@@ -221,12 +218,21 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
 
         async def history(self, provider, symbol, interval, **kwargs):
             self.history_count += 1
-            return [{
-                "type": "candle", "provider": provider, "symbol": symbol,
-                "interval": interval, "openTime": 1_700_000_000_000,
-                "open": "100", "high": "102", "low": "99",
-                "close": "101", "volume": "2", "isFinal": True,
-            }]
+            return [
+                {
+                    "type": "candle",
+                    "provider": provider,
+                    "symbol": symbol,
+                    "interval": interval,
+                    "openTime": 1_700_000_000_000,
+                    "open": "100",
+                    "high": "102",
+                    "low": "99",
+                    "close": "101",
+                    "volume": "2",
+                    "isFinal": True,
+                }
+            ]
 
         async def close(self):
             return None
@@ -236,14 +242,18 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     surface._stream = None
     surface.markets = {
         "BTC/USDT:USDT": {
-            "id": "binance|BTCUSDT", "symbol": "BTC/USDT:USDT",
-            "provider": "binance", "coin": "BTCUSDT",
+            "id": "binance|BTCUSDT",
+            "symbol": "BTC/USDT:USDT",
+            "provider": "binance",
+            "coin": "BTCUSDT",
         }
     }
     surface.markets_by_id = {"binance|BTCUSDT": surface.markets["BTC/USDT:USDT"]}
     surface.symbols = list(surface.markets)
+
     async def loaded_markets(*args, **kwargs):
         return surface.markets
+
     surface.load_markets = loaded_markets
     monkeypatch.setattr("freqtrade.exchange.mfp.MyFundedPerpsMarketStream", FakeStream)
 
@@ -261,6 +271,7 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
 
 def test_mfp_ordering_blocks_unverified_non_unit_contract_size():
     import pytest
+
     from freqtrade.exceptions import OperationalException
 
     class FakeClient:
@@ -291,8 +302,7 @@ def test_reduce_only_close_uses_the_single_net_position():
             return {"data": {"mid": 50000}}
 
         def close_position(
-            self, position_id, expected_price, size=None,
-            idempotency_key=None, client_order_id=None
+            self, position_id, expected_price, size=None, idempotency_key=None, client_order_id=None
         ):
             self.closed_position_id = position_id
             self.expected_price = expected_price
@@ -315,7 +325,10 @@ def test_reduce_only_close_uses_the_single_net_position():
     ]
 
     result = surface.create_order(
-        "BTC/USDT:USDT", "market", "sell", 0.01,
+        "BTC/USDT:USDT",
+        "market",
+        "sell",
+        0.01,
         params={"reduceOnly": True},
     )
     assert surface.client.closed_position_id == "long-position"
@@ -326,6 +339,7 @@ def test_reduce_only_close_uses_the_single_net_position():
 
 def test_reduce_only_close_rejects_multiple_positions_in_one_way_market():
     import pytest
+
     from freqtrade.exceptions import OperationalException
 
     class FakeClient:
@@ -345,7 +359,10 @@ def test_reduce_only_close_rejects_multiple_positions_in_one_way_market():
     ]
     with pytest.raises(OperationalException, match="multiple positions"):
         surface.create_order(
-            "BTC/USDT:USDT", "market", "sell", 0.01,
+            "BTC/USDT:USDT",
+            "market",
+            "sell",
+            0.01,
             params={"reduceOnly": True},
         )
 
@@ -374,24 +391,26 @@ def _position_surface(position, *, contract_size=1):
 
 
 def test_mfp_position_normalization_uses_canonical_rest_schema():
-    surface = _position_surface({
-        "id": "position-1",
-        "account_id": "sandbox-account",
-        "market_id": "binance|BTCUSDT",
-        "provider": "binance",
-        "symbol": "BTC",
-        "coin": "BTCUSDT",
-        "side": "long",
-        "size": "0.012",
-        "entry_price": "65000",
-        "leverage": "5",
-        "margin_mode": "cross",
-        "isolated_margin_extra": 0,
-        "status": "open",
-        "opened_at": 1798538400000,
-        "liquidation_price": "59000",
-        "size_decimals": 3,
-    })
+    surface = _position_surface(
+        {
+            "id": "position-1",
+            "account_id": "sandbox-account",
+            "market_id": "binance|BTCUSDT",
+            "provider": "binance",
+            "symbol": "BTC",
+            "coin": "BTCUSDT",
+            "side": "long",
+            "size": "0.012",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "isolated_margin_extra": 0,
+            "status": "open",
+            "opened_at": 1798538400000,
+            "liquidation_price": "59000",
+            "size_decimals": 3,
+        }
+    )
     positions = surface.fetch_positions()
     assert len(positions) == 1
     position = positions[0]
@@ -419,17 +438,20 @@ def test_mfp_exchange_supports_both_documented_margin_modes():
 
 
 def test_mfp_position_contract_size_converts_market_units_to_contracts():
-    surface = _position_surface({
-        "id": "position-cme",
-        "market_id": "binance|BTCUSDT",
-        "side": "short",
-        "size": "100",
-        "entry_price": "6500",
-        "leverage": "2",
-        "margin_mode": "isolated",
-        "status": "open",
-        "opened_at": 1798538400000,
-    }, contract_size=50)
+    surface = _position_surface(
+        {
+            "id": "position-cme",
+            "market_id": "binance|BTCUSDT",
+            "side": "short",
+            "size": "100",
+            "entry_price": "6500",
+            "leverage": "2",
+            "margin_mode": "isolated",
+            "status": "open",
+            "opened_at": 1798538400000,
+        },
+        contract_size=50,
+    )
     position = surface.fetch_positions()[0]
     assert position["side"] == "short"
     assert position["contracts"] == 2
@@ -438,42 +460,49 @@ def test_mfp_position_contract_size_converts_market_units_to_contracts():
 
 
 def test_mfp_position_rejects_missing_or_unsupported_side():
-    from freqtrade.exceptions import OperationalException
     import pytest
 
-    surface = _position_surface({
-        "id": "position-unknown-side",
-        "market_id": "binance|BTCUSDT",
-        "size": "0.01",
-        "entry_price": "65000",
-        "leverage": "5",
-        "margin_mode": "cross",
-        "status": "open",
-    })
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-unknown-side",
+            "market_id": "binance|BTCUSDT",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
     with pytest.raises(OperationalException, match="invalid side"):
         surface.fetch_positions()
 
 
 def test_mfp_position_rejects_non_positive_size():
-    from freqtrade.exceptions import OperationalException
     import pytest
 
-    surface = _position_surface({
-        "id": "position-zero",
-        "market_id": "binance|BTCUSDT",
-        "side": "long",
-        "size": "0",
-        "entry_price": "65000",
-        "leverage": "5",
-        "margin_mode": "cross",
-        "status": "open",
-    })
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-zero",
+            "market_id": "binance|BTCUSDT",
+            "side": "long",
+            "size": "0",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
     with pytest.raises(OperationalException, match="non-positive"):
         surface.fetch_positions()
 
 
 def test_mfp_position_rejects_duplicate_market_rows():
     import pytest
+
     from freqtrade.exceptions import OperationalException
 
     position = {
@@ -487,25 +516,30 @@ def test_mfp_position_rejects_duplicate_market_rows():
         "status": "open",
     }
     surface = _position_surface(position)
-    surface.client.get_positions = lambda: {"data": [position, {**position, "id": "position-duplicate-2"}]}
+    surface.client.get_positions = lambda: {
+        "data": [position, {**position, "id": "position-duplicate-2"}]
+    }
     with pytest.raises(OperationalException, match="duplicate open positions"):
         surface.fetch_positions()
 
 
 def test_mfp_position_does_not_silently_drop_unknown_market():
-    from freqtrade.exceptions import OperationalException
     import pytest
 
-    surface = _position_surface({
-        "id": "position-retired-market",
-        "market_id": "bybit|BTCUSDT",
-        "side": "long",
-        "size": "0.01",
-        "entry_price": "65000",
-        "leverage": "5",
-        "margin_mode": "cross",
-        "status": "open",
-    })
+    from freqtrade.exceptions import OperationalException
+
+    surface = _position_surface(
+        {
+            "id": "position-retired-market",
+            "market_id": "bybit|BTCUSDT",
+            "side": "long",
+            "size": "0.01",
+            "entry_price": "65000",
+            "leverage": "5",
+            "margin_mode": "cross",
+            "status": "open",
+        }
+    )
     with pytest.raises(OperationalException, match="unknown market"):
         surface.fetch_positions()
 

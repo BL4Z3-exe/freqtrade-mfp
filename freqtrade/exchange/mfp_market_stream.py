@@ -86,9 +86,7 @@ class MyFundedPerpsMarketStream:
             self._reader_task = None
         for future in self._pending.values():
             if not future.done():
-                future.set_exception(
-                    MyFundedPerpsMarketDataError("MFP market stream closed.")
-                )
+                future.set_exception(MyFundedPerpsMarketDataError("MFP market stream closed."))
         self._pending.clear()
 
     async def __aenter__(self) -> MyFundedPerpsMarketStream:
@@ -123,18 +121,18 @@ class MyFundedPerpsMarketStream:
                 if isinstance(frame_id, int) and frame_id in self._pending:
                     future = self._pending.pop(frame_id)
                     if frame.get("op") == "err":
-                        future.set_exception(
-                            MyFundedPerpsMarketDataError(str(frame.get("error")))
-                        )
+                        future.set_exception(MyFundedPerpsMarketDataError(str(frame.get("error"))))
                     else:
                         future.set_result(frame)
                     continue
                 if frame.get("op") == "draining":
                     for subscription_queue in self._subscriptions.values():
-                        subscription_queue.put_nowait({
-                            "op": "stream_error",
-                            "error": "MFP is draining this connection; reconnect and resubscribe.",
-                        })
+                        subscription_queue.put_nowait(
+                            {
+                                "op": "stream_error",
+                                "error": "MFP is draining this connection; reconnect and resubscribe.",
+                            }
+                        )
                     continue
                 if frame.get("op") == "sub_ok" and isinstance(frame_id, int):
                     topic = frame.get("sub")
@@ -156,9 +154,7 @@ class MyFundedPerpsMarketStream:
         except asyncio.CancelledError:
             raise
         except (ConnectionClosed, WebSocketException, OSError) as exc:
-            error = MyFundedPerpsMarketDataError(
-                f"MFP market stream disconnected: {exc}"
-            )
+            error = MyFundedPerpsMarketDataError(f"MFP market stream disconnected: {exc}")
             for future in self._pending.values():
                 if not future.done():
                     future.set_exception(error)
@@ -170,9 +166,7 @@ class MyFundedPerpsMarketStream:
             # the remote closes this one.
             self._socket = None
 
-    async def _request(
-        self, method: str, payload: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+    async def _request(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         request_id = self._allocate_id()
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future

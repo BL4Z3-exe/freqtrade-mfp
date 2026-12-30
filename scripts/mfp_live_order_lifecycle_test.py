@@ -10,9 +10,10 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
-from pathlib import Path
+
 
 # Running a file under scripts/ puts scripts/ (not the repository root) on
 # sys.path. Add the checkout root explicitly so the local package is importable
@@ -84,7 +85,8 @@ def main() -> int:
         accounts = rows(client.get_accounts(), "accounts")
         selected = (
             [x for x in accounts if str(x.get("id")) == requested_account]
-            if requested_account else accounts
+            if requested_account
+            else accounts
         )
         if len(selected) != 1 or not selected[0].get("id"):
             raise ValueError("Select exactly one account using MFP_LIVE_ACCOUNT_ID.")
@@ -113,7 +115,9 @@ def main() -> int:
         if not isinstance(policy, (dict, list)):
             raise ValueError("Trading policy could not be read.")
         before_positions = rows(client.get_positions(account_id), "positions")
-        before_orders = rows(client.get_orders(account_id=account_id, status="working", limit=100), "orders")
+        before_orders = rows(
+            client.get_orders(account_id=account_id, status="working", limit=100), "orders"
+        )
         if before_positions or before_orders:
             raise ValueError("Account is not clear: existing positions or working orders found.")
 
@@ -158,12 +162,15 @@ def main() -> int:
         final_order: dict[str, Any] | None = order if isinstance(order, dict) else None
         for _ in range(18):
             try:
-                current = unwrap(client.get_order(str(order_id))) if order_id else unwrap(
-                    client.get_orders(client_order_id=client_order_id)
+                current = (
+                    unwrap(client.get_order(str(order_id)))
+                    if order_id
+                    else unwrap(client.get_orders(client_order_id=client_order_id))
                 )
                 candidates = rows(current, "order lookup")
                 matches = [
-                    x for x in candidates
+                    x
+                    for x in candidates
                     if str(x.get("client_order_id") or x.get("clientOrderId") or client_order_id)
                     == client_order_id
                 ]
@@ -187,7 +194,8 @@ def main() -> int:
 
         positions = rows(client.get_positions(account_id), "positions")
         matching = [
-            p for p in positions
+            p
+            for p in positions
             if str(p.get("market_id") or "") == MARKET_ID
             and str(p.get("side") or "").lower() == "long"
             and str(p.get("status") or "open").lower() in {"open", "working", "active"}
@@ -202,19 +210,21 @@ def main() -> int:
         position_size = number(position.get("size"), "position size")
         if not position_id or position_size > SIZE + max(step, SIZE * 0.001):
             raise RuntimeError("Position identity/size did not match this test; refusing close.")
-        working = rows(client.get_orders(account_id=account_id, status="working", limit=100), "orders")
+        working = rows(
+            client.get_orders(account_id=account_id, status="working", limit=100), "orders"
+        )
         if working:
             raise RuntimeError("Working order remains after fill; refusing automatic close.")
 
-        report["position_before_close"] = {
-            "id": position_id, "side": "long", "size": position_size
-        }
+        report["position_before_close"] = {"id": position_id, "side": "long", "size": position_size}
         # The documented close endpoint requires an expected market price.
         # Obtain a fresh executable SELL quote for this exact long size; omit
         # size from the close payload to request a full close.
         close_quote = unwrap(client.get_quote(MARKET_ID, "sell", position_size))
         if not isinstance(close_quote, dict) or close_quote.get("fillable") is False:
-            raise RuntimeError("Fresh BTC sell quote is unavailable or not fillable; refusing close.")
+            raise RuntimeError(
+                "Fresh BTC sell quote is unavailable or not fillable; refusing close."
+            )
         close_mid = number(close_quote.get("mid"), "close quote midpoint")
         report["close_quote_mid"] = close_mid
         report["writes_attempted"] += 1
@@ -237,7 +247,9 @@ def main() -> int:
                 "Close was submitted but the position remains visible. Reconcile manually; "
                 "do not rerun this workflow."
             )
-        final_orders = rows(client.get_orders(account_id=account_id, status="working", limit=100), "orders")
+        final_orders = rows(
+            client.get_orders(account_id=account_id, status="working", limit=100), "orders"
+        )
         if final_orders:
             raise RuntimeError("Position closed, but working orders remain; inspect manually.")
         report["final_open_positions"] = len(rows(client.get_positions(account_id), "positions"))
@@ -251,10 +263,16 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
-        print(json.dumps({
-            "verification": "FAIL",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-            "note": "If any write was submitted, inspect MFP before considering another run.",
-        }, indent=2), file=sys.stderr)
+        print(
+            json.dumps(
+                {
+                    "verification": "FAIL",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "note": "If any write was submitted, inspect MFP before considering another run.",
+                },
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
         raise SystemExit(1)

@@ -45,9 +45,7 @@ class MyFundedPerpsStream:
             raise ValueError("Unrecognized MFP API key prefix; expected fp_test_ or fp_live_.")
         expected_url = SANDBOX_STREAM_URL if is_test_key else LIVE_STREAM_URL
         if base_url is not None and base_url != expected_url:
-            raise ValueError(
-                f"API key environment mismatch: this key must use {expected_url}."
-            )
+            raise ValueError(f"API key environment mismatch: this key must use {expected_url}.")
         self.url = expected_url
         self.reconnect = reconnect
         self.max_backoff = max_backoff
@@ -89,7 +87,9 @@ class MyFundedPerpsStream:
                     raise
                 delay = min(self.max_backoff, 2**attempt) + random.uniform(0, 0.5)
                 attempt += 1
-                logger.warning("MFP account stream disconnected (%s); retrying in %.1fs", exc, delay)
+                logger.warning(
+                    "MFP account stream disconnected (%s); retrying in %.1fs", exc, delay
+                )
                 await asyncio.sleep(delay)
 
     def close(self) -> None:

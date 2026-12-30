@@ -28,7 +28,13 @@ def _data(payload: Any) -> Any:
 def _rows(payload: Any, label: str) -> list[dict[str, Any]]:
     rows = _data(payload)
     if isinstance(rows, dict):
-        rows = rows.get("markets", rows.get("accounts", rows.get("positions", rows.get("orders", rows.get("items", rows.get("results"))))))
+        rows = rows.get(
+            "markets",
+            rows.get(
+                "accounts",
+                rows.get("positions", rows.get("orders", rows.get("items", rows.get("results")))),
+            ),
+        )
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError(f"MFP {label} response must contain an array of objects.")
     return rows
@@ -59,29 +65,46 @@ def main() -> int:
             elif len(accounts) == 1:
                 selected = accounts
             else:
-                raise ValueError("Set repository variable MFP_LIVE_ACCOUNT_ID to select exactly one account.")
+                raise ValueError(
+                    "Set repository variable MFP_LIVE_ACCOUNT_ID to select exactly one account."
+                )
             if len(selected) != 1 or not selected[0].get("id"):
-                raise ValueError("The configured live account is not visible to the trading API key.")
+                raise ValueError(
+                    "The configured live account is not visible to the trading API key."
+                )
             account_id = str(selected[0]["id"])
 
             account = _data(client.get_account(account_id))
             if not isinstance(account, dict):
                 raise ValueError("MFP account snapshot must be an object.")
             markets = _rows(client.get_markets(account_id), "/v1/markets")
-            matches = [m for m in markets if str(m.get("market_id") or m.get("id") or "") == MARKET_ID]
+            matches = [
+                m for m in markets if str(m.get("market_id") or m.get("id") or "") == MARKET_ID
+            ]
             if len(matches) != 1:
-                raise ValueError("Expected exactly one binance|BTCUSDT market in the account market catalogue.")
+                raise ValueError(
+                    "Expected exactly one binance|BTCUSDT market in the account market catalogue."
+                )
             market = matches[0]
             if market.get("trading_enabled") is False or market.get("reduce_only") is True:
                 raise ValueError("BTCUSDT is not enabled for new trading on this account.")
             size_step = _number(market, "size_step")
             min_size = _number(market, "min_size")
             min_notional = _number(market, "min_notional")
-            max_leverage = float(market.get("effective_max_leverage", market.get("max_leverage", 0)) or 0)
-            if TEST_SIZE < min_size or abs(TEST_SIZE / size_step - round(TEST_SIZE / size_step)) > 1e-8:
-                raise ValueError("The approved 0.001 BTC test size does not satisfy the market size rules.")
+            max_leverage = float(
+                market.get("effective_max_leverage", market.get("max_leverage", 0)) or 0
+            )
+            if (
+                TEST_SIZE < min_size
+                or abs(TEST_SIZE / size_step - round(TEST_SIZE / size_step)) > 1e-8
+            ):
+                raise ValueError(
+                    "The approved 0.001 BTC test size does not satisfy the market size rules."
+                )
             if max_leverage < TEST_LEVERAGE:
-                raise ValueError("The market/account maximum leverage is below the approved 1x test leverage.")
+                raise ValueError(
+                    "The market/account maximum leverage is below the approved 1x test leverage."
+                )
 
             policy = _data(client.get_trading_policy(account_id))
             if not isinstance(policy, (dict, list)):
@@ -104,7 +127,12 @@ def main() -> int:
                 "credential": "trade-enabled key authenticated; GET-only preflight",
                 "account_id": account_id,
                 "market_id": MARKET_ID,
-                "approved_test": {"side": "buy", "size_btc": TEST_SIZE, "leverage": TEST_LEVERAGE, "margin_mode": "isolated"},
+                "approved_test": {
+                    "side": "buy",
+                    "size_btc": TEST_SIZE,
+                    "leverage": TEST_LEVERAGE,
+                    "margin_mode": "isolated",
+                },
                 "market_rules": {
                     "size_step": size_step,
                     "min_size": min_size,
@@ -129,17 +157,26 @@ def main() -> int:
             }
             print(json.dumps(report, indent=2, sort_keys=True))
             if positions or orders:
-                print("BLOCKED: account has existing positions or working orders; no order was sent.", file=sys.stderr)
+                print(
+                    "BLOCKED: account has existing positions or working orders; no order was sent.",
+                    file=sys.stderr,
+                )
                 return 3
             return 0
     except Exception as exc:
-        print(json.dumps({
-            "verification": "FAIL",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-            "write_requests_sent": 0,
-            "live_order_placed": False,
-        }, indent=2), file=sys.stderr)
+        print(
+            json.dumps(
+                {
+                    "verification": "FAIL",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "write_requests_sent": 0,
+                    "live_order_placed": False,
+                },
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
         return 1
 
 

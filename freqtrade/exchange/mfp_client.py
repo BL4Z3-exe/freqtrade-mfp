@@ -65,9 +65,7 @@ class MyFundedPerpsClient:
         selected_url = (base_url or os.getenv("MFP_API_URL") or inferred_url).rstrip("/")
         # Never allow a test key to reach production, or a live key to reach sandbox.
         if selected_url != inferred_url:
-            raise ValueError(
-                f"API key environment mismatch: this key must use {inferred_url}."
-            )
+            raise ValueError(f"API key environment mismatch: this key must use {inferred_url}.")
         self.base_url = inferred_url
         self.account_id = account_id or os.getenv("MFP_ACCOUNT_ID")
         self.allow_order_submission = allow_order_submission
@@ -103,11 +101,12 @@ class MyFundedPerpsClient:
     ) -> Any:
         headers = {}
         if idempotency_key:
-            if (
-                not 1 <= len(idempotency_key) <= 128
-                or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key)
+            if not 1 <= len(idempotency_key) <= 128 or any(
+                ord(char) < 33 or ord(char) > 126 for char in idempotency_key
             ):
-                raise ValueError("Idempotency-Key must be 1-128 printable non-space ASCII characters.")
+                raise ValueError(
+                    "Idempotency-Key must be 1-128 printable non-space ASCII characters."
+                )
             headers["Idempotency-Key"] = idempotency_key
 
         try:
@@ -166,7 +165,11 @@ class MyFundedPerpsClient:
 
     def get_markets(self, account_id: str | None = None) -> Any:
         """Return the selected market catalogue and account-effective leverage."""
-        params = {"account_id": account_id or self.account_id} if (account_id or self.account_id) else None
+        params = (
+            {"account_id": account_id or self.account_id}
+            if (account_id or self.account_id)
+            else None
+        )
         return self._request("GET", "/v1/markets", params=params)
 
     def get_accounts(self) -> Any:
@@ -187,9 +190,7 @@ class MyFundedPerpsClient:
             raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
         return self._request("GET", "/v1/positions", params={"account_id": target})
 
-    def get_quote(
-        self, market_id: str, side: str, size: float
-    ) -> Any:
+    def get_quote(self, market_id: str, side: str, size: float) -> Any:
         """Get an authoritative executable quote for a market and order size."""
         if side not in {"buy", "sell"}:
             raise ValueError("side must be 'buy' or 'sell'.")
@@ -277,9 +278,7 @@ class MyFundedPerpsClient:
             idempotency_key=idempotency_key or str(uuid4()),
         )
 
-    def cancel_order(
-        self, order_id: str, idempotency_key: str | None = None
-    ) -> Any:
+    def cancel_order(self, order_id: str, idempotency_key: str | None = None) -> Any:
         """Cancel a working order; disabled unless trading is opted in."""
         if not self.allow_order_submission:
             raise RuntimeError("Order changes are disabled until explicitly enabled.")
@@ -340,13 +339,16 @@ class MyFundedPerpsClient:
         if expected_price is not None:
             numeric_values.append(expected_price)
         if not all(math.isfinite(float(value)) and float(value) > 0 for value in numeric_values):
-            raise ValueError("size, leverage, and any supplied expected_price must be finite and positive.")
+            raise ValueError(
+                "size, leverage, and any supplied expected_price must be finite and positive."
+            )
         if not market_id:
             raise ValueError("market_id is required.")
         if margin_mode not in {"cross", "isolated"}:
             raise ValueError("margin_mode must be 'cross' or 'isolated'.")
         if client_order_id is not None and (
-            not client_order_id or len(client_order_id) > 128
+            not client_order_id
+            or len(client_order_id) > 128
             or any(ord(char) < 33 or ord(char) > 126 for char in client_order_id)
         ):
             raise ValueError("client_order_id must be 1-128 printable non-space ASCII characters.")
@@ -371,13 +373,13 @@ class MyFundedPerpsClient:
         # Never trust a strategy-supplied/stale expected price. MFP requires
         # the midpoint from a fresh executable quote for this exact side and size.
         quote_response = self.get_quote(market_id, side, size)
-        quote = quote_response.get("data", quote_response) if isinstance(
-            quote_response, dict
-        ) else quote_response
+        quote = (
+            quote_response.get("data", quote_response)
+            if isinstance(quote_response, dict)
+            else quote_response
+        )
         if not isinstance(quote, dict) or quote.get("mid") is None:
-            raise MyFundedPerpsAPIError(
-                "MFP quote response did not contain the required midpoint."
-            )
+            raise MyFundedPerpsAPIError("MFP quote response did not contain the required midpoint.")
         if quote.get("fillable") is False:
             raise MyFundedPerpsAPIError(
                 "MFP quote reports fillable=false for this size; refusing order submission."
@@ -414,8 +416,13 @@ class MyFundedPerpsClient:
                     "MFP order submission outcome is unknown and client-order lookup was invalid.",
                     recovery="manual_reconciliation",
                 ) from exc
-            matches = [row for row in rows if isinstance(row, dict) and
-                       str(row.get("client_order_id") or row.get("clientOrderId") or "") == client_order_id]
+            matches = [
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and str(row.get("client_order_id") or row.get("clientOrderId") or "")
+                == client_order_id
+            ]
             if len(matches) == 1:
                 return {"data": matches[0]}
             raise MyFundedPerpsAPIError(

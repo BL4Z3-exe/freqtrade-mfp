@@ -60,10 +60,13 @@ def test_quote_uses_encoded_market_id_and_data_envelope():
         client.close()
 
 
-@pytest.mark.parametrize("key,wrong_url", [
-    ("fp_test_example", LIVE_API_URL),
-    ("fp_live_example", SANDBOX_API_URL),
-])
+@pytest.mark.parametrize(
+    "key,wrong_url",
+    [
+        ("fp_test_example", LIVE_API_URL),
+        ("fp_live_example", SANDBOX_API_URL),
+    ],
+)
 def test_api_key_cannot_be_sent_to_the_other_environment(key, wrong_url):
     with patch("freqtrade.exchange.mfp_client.httpx.Client"):
         with pytest.raises(ValueError, match="environment mismatch"):
@@ -74,7 +77,6 @@ def test_unknown_api_key_prefix_is_rejected():
     with patch("freqtrade.exchange.mfp_client.httpx.Client"):
         with pytest.raises(ValueError, match="Unrecognized MFP API key prefix"):
             MyFundedPerpsClient(api_key="not-an-mfp-key")
-
 
 
 @pytest.mark.parametrize("expected_price", [123, None])
@@ -123,9 +125,7 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price)
 def test_create_order_refuses_quote_marked_not_fillable():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({
-            "data": {"mid": 50000, "fillable": False}
-        })
+        transport.request.return_value = _response({"data": {"mid": 50000, "fillable": False}})
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
@@ -145,7 +145,6 @@ def test_create_order_refuses_quote_marked_not_fillable():
         client.close()
 
 
-
 def test_create_order_recovers_ambiguous_post_by_stable_client_order_id():
     import httpx
 
@@ -155,14 +154,20 @@ def test_create_order_recovers_ambiguous_post_by_stable_client_order_id():
         transport.request.side_effect = [
             _response({"data": {"mid": 50000, "fillable": True}}),
             httpx.ConnectError("connection dropped after request", request=request),
-            _response({"data": [{
-                "id": "mfp-order-77",
-                "client_order_id": "gitpro-order-77",
-                "market_id": "binance|BTCUSDT",
-                "status": "working",
-                "side": "buy",
-                "size": "0.001",
-            }]}),
+            _response(
+                {
+                    "data": [
+                        {
+                            "id": "mfp-order-77",
+                            "client_order_id": "gitpro-order-77",
+                            "market_id": "binance|BTCUSDT",
+                            "status": "working",
+                            "side": "buy",
+                            "size": "0.001",
+                        }
+                    ]
+                }
+            ),
         ]
         client = MyFundedPerpsClient(
             api_key="fp_live_example",
@@ -190,6 +195,7 @@ def test_create_order_recovers_ambiguous_post_by_stable_client_order_id():
 
 def test_create_order_does_not_retry_when_ambiguous_order_cannot_be_reconciled():
     import httpx
+
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
@@ -221,6 +227,7 @@ def test_create_order_does_not_retry_when_ambiguous_order_cannot_be_reconciled()
 
 def test_api_error_preserves_recovery_metadata_and_retry_after():
     import httpx
+
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
@@ -278,7 +285,6 @@ def test_create_order_refuses_quote_without_midpoint():
         client.close()
 
 
-
 def test_order_client_id_lookup_rejects_pagination_or_status():
     with patch("freqtrade.exchange.mfp_client.httpx.Client"):
         client = MyFundedPerpsClient(
@@ -329,9 +335,7 @@ def test_markets_request_includes_account_for_effective_leverage():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
         transport.request.return_value = _response({"data": []})
-        client = MyFundedPerpsClient(
-            api_key="fp_test_example", account_id="sandbox-account"
-        )
+        client = MyFundedPerpsClient(api_key="fp_test_example", account_id="sandbox-account")
         client.get_markets()
         args, kwargs = transport.request.call_args
         assert args[:2] == ("GET", "/v1/markets")
@@ -343,9 +347,7 @@ def test_orders_request_supports_working_status_filter():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
         transport.request.return_value = _response({"data": []})
-        client = MyFundedPerpsClient(
-            api_key="fp_test_example", account_id="sandbox-account"
-        )
+        client = MyFundedPerpsClient(api_key="fp_test_example", account_id="sandbox-account")
         client.get_orders(status="working")
         args, kwargs = transport.request.call_args
         assert args[:2] == ("GET", "/v1/orders")
@@ -380,6 +382,7 @@ def test_full_position_close_omits_size_and_sends_client_order_id():
         assert kwargs["headers"]["Idempotency-Key"] == "close-intent-1"
         client.close()
 
+
 def test_partial_position_close_includes_only_requested_size():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
@@ -409,6 +412,7 @@ def test_partial_position_close_includes_only_requested_size():
 
 def test_position_close_surfaces_api_rejection_without_retry():
     import httpx
+
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
@@ -438,6 +442,7 @@ def test_position_close_surfaces_api_rejection_without_retry():
 
 def test_position_close_timeout_is_ambiguous_and_never_retried():
     import httpx
+
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:

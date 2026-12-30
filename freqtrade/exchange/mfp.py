@@ -4,6 +4,7 @@ MFP is a REST/WebSocket venue, not a CCXT venue.  This adapter supplies the
 small CCXT-compatible surface consumed by Freqtrade's Exchange base class.
 Order mutations remain disabled unless mfp_allow_order_submission is true.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -15,8 +16,9 @@ from typing import Any
 from freqtrade.exceptions import OperationalException
 from freqtrade.exchange.exchange import Exchange
 from freqtrade.exchange.mfp_client import MyFundedPerpsClient
-from freqtrade.exchange.mfp_ohlcv import candle_events_to_ohlcv
 from freqtrade.exchange.mfp_market_stream import MyFundedPerpsMarketStream
+from freqtrade.exchange.mfp_ohlcv import candle_events_to_ohlcv
+
 
 logger = logging.getLogger(__name__)
 
@@ -45,13 +47,37 @@ class _MfpCcxtSurface:
     version = "1"
     rateLimit = 250
     precisionMode = 4  # CCXT TICK_SIZE
-    timeframes = {"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "2h": "2h", "4h": "4h", "8h": "8h", "12h": "12h", "1d": "1d", "3d": "3d", "1w": "1w", "1M": "1M"}
+    timeframes = {
+        "1m": "1m",
+        "3m": "3m",
+        "5m": "5m",
+        "15m": "15m",
+        "30m": "30m",
+        "1h": "1h",
+        "2h": "2h",
+        "4h": "4h",
+        "8h": "8h",
+        "12h": "12h",
+        "1d": "1d",
+        "3d": "3d",
+        "1w": "1w",
+        "1M": "1M",
+    }
     has = {
-        "fetchMarkets": True, "fetchTime": False, "fetchCurrencies": False,
-        "fetchTicker": True, "fetchTickers": True, "fetchOHLCV": True,
-        "fetchBalance": True, "createOrder": True, "fetchOrder": True,
-        "fetchOpenOrders": True, "cancelOrder": True, "fetchPositions": True,
-        "fetchTradingFees": False, "fetchOrderBook": False,
+        "fetchMarkets": True,
+        "fetchTime": False,
+        "fetchCurrencies": False,
+        "fetchTicker": True,
+        "fetchTickers": True,
+        "fetchOHLCV": True,
+        "fetchBalance": True,
+        "createOrder": True,
+        "fetchOrder": True,
+        "fetchOpenOrders": True,
+        "cancelOrder": True,
+        "fetchPositions": True,
+        "fetchTradingFees": False,
+        "fetchOrderBook": False,
     }
     urls = {"api": {"public": "", "private": ""}}
     options: dict[str, Any] = {}
@@ -90,33 +116,63 @@ class _MfpCcxtSurface:
             if not provider or not coin or not market_id:
                 continue
             base = str(raw.get("base") or raw.get("base_currency") or raw.get("baseAsset") or "")
-            quote = str(raw.get("quote") or raw.get("quote_currency") or raw.get("quoteAsset") or "")
+            quote = str(
+                raw.get("quote") or raw.get("quote_currency") or raw.get("quoteAsset") or ""
+            )
             if not base or not quote:
                 normalized_coin = coin.replace("/", "").upper()
-                suffix = next((q for q in ("USDT", "USDC", "USD", "EUR", "BTC", "ETH")
-                               if normalized_coin.endswith(q) and len(normalized_coin) > len(q)), None)
+                suffix = next(
+                    (
+                        q
+                        for q in ("USDT", "USDC", "USD", "EUR", "BTC", "ETH")
+                        if normalized_coin.endswith(q) and len(normalized_coin) > len(q)
+                    ),
+                    None,
+                )
                 if suffix:
-                    base = base or normalized_coin[:-len(suffix)]
+                    base = base or normalized_coin[: -len(suffix)]
                     quote = quote or suffix
                 else:
                     base = base or str(raw.get("symbol") or coin)
                     quote = quote or "USD"
-            symbol = str(raw.get("freqtrade_symbol") or raw.get("ccxt_symbol") or f"{base}/{quote}:{quote}")
+            symbol = str(
+                raw.get("freqtrade_symbol") or raw.get("ccxt_symbol") or f"{base}/{quote}:{quote}"
+            )
             # The official catalogue uses trading_enabled and reduce_only.
             active = raw.get("trading_enabled", raw.get("active", raw.get("is_active", True)))
             market = {
-                "id": market_id, "symbol": symbol, "base": base, "quote": quote,
-                "settle": quote, "type": "swap", "spot": False, "margin": True,
-                "swap": True, "future": False, "active": bool(active),
-                "contract": False, "linear": True, "inverse": False,
-                "precision": {"amount": raw.get("size_step", raw.get("amount_step", 0.001)),
-                              "price": raw.get("tick_size", raw.get("price_step", 0.01))},
-                "limits": {"amount": {"min": raw.get("min_size", raw.get("min_amount")),
-                                      "max": raw.get("max_size")},
-                           "cost": {"min": raw.get("min_notional"), "max": None},
-                           "leverage": {"min": 1, "max": raw.get("effective_max_leverage", raw.get("max_leverage"))}},
+                "id": market_id,
+                "symbol": symbol,
+                "base": base,
+                "quote": quote,
+                "settle": quote,
+                "type": "swap",
+                "spot": False,
+                "margin": True,
+                "swap": True,
+                "future": False,
+                "active": bool(active),
+                "contract": False,
+                "linear": True,
+                "inverse": False,
+                "precision": {
+                    "amount": raw.get("size_step", raw.get("amount_step", 0.001)),
+                    "price": raw.get("tick_size", raw.get("price_step", 0.01)),
+                },
+                "limits": {
+                    "amount": {
+                        "min": raw.get("min_size", raw.get("min_amount")),
+                        "max": raw.get("max_size"),
+                    },
+                    "cost": {"min": raw.get("min_notional"), "max": None},
+                    "leverage": {
+                        "min": 1,
+                        "max": raw.get("effective_max_leverage", raw.get("max_leverage")),
+                    },
+                },
                 "info": raw,
-                "provider": provider, "coin": coin,
+                "provider": provider,
+                "coin": coin,
                 "reduce_only": bool(raw.get("reduce_only", False)),
                 "max_leverage": raw.get("effective_max_leverage", raw.get("max_leverage")),
             }
@@ -156,18 +212,34 @@ class _MfpCcxtSurface:
         bid = float(quote.get("bid") or quote.get("mid") or 0)
         ask = float(quote.get("ask") or quote.get("mid") or 0)
         last_raw = quote.get("mid")
-        last = float(last_raw) if last_raw is not None else ((bid + ask) / 2 if bid and ask else 0.0)
+        last = (
+            float(last_raw) if last_raw is not None else ((bid + ask) / 2 if bid and ask else 0.0)
+        )
         if not last:
             raise OperationalException(f"MFP returned no usable quote for {symbol}.")
-        return {"symbol": symbol, "timestamp": quote.get("timestamp"),
-                "datetime": None, "high": None, "low": None, "bid": bid or None,
-                "ask": ask or None, "last": last, "close": last, "baseVolume": None,
-                "quoteVolume": None, "info": quote}
+        return {
+            "symbol": symbol,
+            "timestamp": quote.get("timestamp"),
+            "datetime": None,
+            "high": None,
+            "low": None,
+            "bid": bid or None,
+            "ask": ask or None,
+            "last": last,
+            "close": last,
+            "baseVolume": None,
+            "quoteVolume": None,
+            "info": quote,
+        }
 
     def fetch_tickers(self, symbols: list[str] | None = None, params: dict | None = None) -> dict:
         self.load_markets()
         selected = symbols or list(self.markets)
-        return {symbol: self.fetch_ticker(symbol, params) for symbol in selected if symbol in self.markets}
+        return {
+            symbol: self.fetch_ticker(symbol, params)
+            for symbol in selected
+            if symbol in self.markets
+        }
 
     def fetch_balance(self, params: dict | None = None) -> dict:
         account = _unwrap(self.client.get_account())
@@ -178,11 +250,15 @@ class _MfpCcxtSurface:
         balance = account.get("balance", account.get("wallet_balance"))
         total = risk.get(
             "equity",
-            account.get("equity", account.get("margin_equity", account.get("marginEquity", balance))),
+            account.get(
+                "equity", account.get("margin_equity", account.get("marginEquity", balance))
+            ),
         )
         free = risk.get(
             "available_balance",
-            account.get("available_balance", account.get("available_margin", account.get("availableMargin"))),
+            account.get(
+                "available_balance", account.get("available_margin", account.get("availableMargin"))
+            ),
         )
         used = risk.get("margin_used", account.get("margin_used"))
 
@@ -217,7 +293,9 @@ class _MfpCcxtSurface:
             "info": account,
         }
 
-    def fetch_positions(self, symbols: list[str] | None = None, params: dict | None = None) -> list[dict]:
+    def fetch_positions(
+        self, symbols: list[str] | None = None, params: dict | None = None
+    ) -> list[dict]:
         """Normalize the documented MFP one-way position schema for CCXT."""
         result = _rows(self.client.get_positions())
         self.load_markets()
@@ -273,8 +351,7 @@ class _MfpCcxtSurface:
             margin_mode = str(raw.get("margin_mode") or "").lower()
             if margin_mode not in {"cross", "isolated"}:
                 raise OperationalException(
-                    f"MFP position {raw.get('id')!r} has unsupported margin_mode "
-                    f"{margin_mode!r}."
+                    f"MFP position {raw.get('id')!r} has unsupported margin_mode {margin_mode!r}."
                 )
 
             liquidation_price = raw.get("liquidation_price")
@@ -319,30 +396,49 @@ class _MfpCcxtSurface:
 
         return [p for p in output if symbols is None or p["symbol"] in symbols]
 
-    def fetch_ohlcv(self, symbol: str, timeframe: str = "5m", since: int | None = None,
-                    limit: int | None = None, params: dict | None = None) -> list[list]:
+    def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str = "5m",
+        since: int | None = None,
+        limit: int | None = None,
+        params: dict | None = None,
+    ) -> list[list]:
         market = self.market(symbol)
         count = min(max(int(limit or 500), 1), 1000)
+
         async def load() -> list[list]:
             stream = MyFundedPerpsMarketStream()
             try:
                 await stream.connect()
-                events = await stream.history(market["provider"], market["coin"], timeframe,
-                                              limit=count, start_time=since)
-                return candle_events_to_ohlcv(events, provider=market["provider"],
-                                               symbol=market["coin"], interval=timeframe)
+                events = await stream.history(
+                    market["provider"], market["coin"], timeframe, limit=count, start_time=since
+                )
+                return candle_events_to_ohlcv(
+                    events, provider=market["provider"], symbol=market["coin"], interval=timeframe
+                )
             finally:
                 await stream.close()
+
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             loop = None
         if loop and loop.is_running():
-            raise OperationalException("Synchronous MFP history requested from a running event loop.")
+            raise OperationalException(
+                "Synchronous MFP history requested from a running event loop."
+            )
         return asyncio.run(load())
 
-    def create_order(self, symbol: str, type: str, side: str, amount: float,
-                     price: float | None = None, params: dict | None = None) -> dict:
+    def create_order(
+        self,
+        symbol: str,
+        type: str,
+        side: str,
+        amount: float,
+        price: float | None = None,
+        params: dict | None = None,
+    ) -> dict:
         if not self.client.allow_order_submission:
             raise OperationalException(
                 "MFP order submission is locked. Set exchange.mfp_allow_order_submission=true "
@@ -385,7 +481,9 @@ class _MfpCcxtSurface:
             closing_side = "long" if side.lower() == "sell" else "short"
             position = market_positions[0] if market_positions else None
             if not position or position.get("side") != closing_side or not position.get("id"):
-                raise OperationalException(f"No MFP {closing_side} position is available to reduce for {symbol}.")
+                raise OperationalException(
+                    f"No MFP {closing_side} position is available to reduce for {symbol}."
+                )
             close_size = float(amount)
             contract_size = float(position.get("contractSize") or 1)
             raw_position_size = position.get("info", {}).get("size")
@@ -400,18 +498,14 @@ class _MfpCcxtSurface:
                 raise OperationalException(
                     f"Requested MFP close size {close_size} exceeds open position size {position_size}."
                 )
-            quote = _unwrap(
-                self.client.get_quote(market["id"], side.lower(), close_size)
-            )
+            quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
             if not isinstance(quote, dict):
                 raise OperationalException("MFP close quote response is invalid.")
             expected_price = quote.get("mid")
             try:
                 expected_price = float(expected_price)
             except (TypeError, ValueError) as exc:
-                raise OperationalException(
-                    "MFP close quote is missing a valid midpoint."
-                ) from exc
+                raise OperationalException("MFP close quote is missing a valid midpoint.") from exc
             if not math.isfinite(expected_price) or expected_price <= 0:
                 raise OperationalException("MFP close quote midpoint is invalid.")
             response = _unwrap(
@@ -426,35 +520,47 @@ class _MfpCcxtSurface:
         else:
             # The REST client obtains one fresh sized quote and uses its
             # midpoint as expected_price immediately before POST /v1/orders.
-            response = _unwrap(self.client.create_order(
-                market_id=market["id"], side=side.lower(), size=float(amount),
-                expected_price=price, leverage=float(params.get("leverage", 1)),
-                margin_mode=str(params.get("marginMode", "cross")),
-                order_type=type.lower(), account_id=account,
-                client_order_id=params.get("clientOrderId"),
-                idempotency_key=params.get("idempotencyKey"),
-            ))
+            response = _unwrap(
+                self.client.create_order(
+                    market_id=market["id"],
+                    side=side.lower(),
+                    size=float(amount),
+                    expected_price=price,
+                    leverage=float(params.get("leverage", 1)),
+                    margin_mode=str(params.get("marginMode", "cross")),
+                    order_type=type.lower(),
+                    account_id=account,
+                    client_order_id=params.get("clientOrderId"),
+                    idempotency_key=params.get("idempotencyKey"),
+                )
+            )
         if not isinstance(response, dict):
             raise OperationalException("MFP create-order response is invalid.")
         return self._normalize_order(response, market)
 
-    def fetch_order(self, id: str, symbol: str | None = None,
-                    params: dict | None = None) -> dict:
+    def fetch_order(self, id: str, symbol: str | None = None, params: dict | None = None) -> dict:
         # Use MFP's direct order endpoint; the recent-orders list is bounded and
         # must not be treated as a complete historical order lookup.
         self.load_markets()
         raw = _unwrap(self.client.get_order(str(id)))
         if not isinstance(raw, dict):
             raise OperationalException(f"MFP order {id} response is invalid.")
-        market = self.market(symbol) if symbol else self.markets_by_id.get(
-            str(raw.get("market_id") or "")
+        market = (
+            self.market(symbol)
+            if symbol
+            else self.markets_by_id.get(str(raw.get("market_id") or ""))
         )
         if not market:
             raise OperationalException("MFP order response has no recognized market.")
         return self._normalize_order(raw, market)
 
-    def fetch_open_orders(self, symbol: str | None = None, since: int | None = None,
-                          limit: int | None = None, params: dict | None = None) -> list[dict]:
+    def fetch_open_orders(
+        self,
+        symbol: str | None = None,
+        since: int | None = None,
+        limit: int | None = None,
+        params: dict | None = None,
+    ) -> list[dict]:
         self.load_markets()
         rows = _rows(self.client.get_orders(account_id=self.client.account_id, status="working"))
         result = []
@@ -466,8 +572,7 @@ class _MfpCcxtSurface:
                     result.append(normalized)
         return result
 
-    def cancel_order(self, id: str, symbol: str | None = None,
-                     params: dict | None = None) -> dict:
+    def cancel_order(self, id: str, symbol: str | None = None, params: dict | None = None) -> dict:
         result = _unwrap(self.client.cancel_order(id))
         if not isinstance(result, dict):
             return {"id": id, "status": "canceled"}
@@ -501,7 +606,10 @@ class _MfpCcxtSurface:
 
         # MFP initial_size is the original quantity; size is remaining quantity
         # after partial fills.
-        amount = float(raw.get("initial_size", raw.get("original_size", raw.get("amount", raw.get("size", 0)))) or 0)
+        amount = float(
+            raw.get("initial_size", raw.get("original_size", raw.get("amount", raw.get("size", 0))))
+            or 0
+        )
         filled = float(raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0))) or 0)
         # Live MFP responses observed in the approved lifecycle test can report
         # status="filled" and a valid fill_price while filled_size is zero and
@@ -509,7 +617,9 @@ class _MfpCcxtSurface:
         # the execution price are the authoritative fill evidence; do not expose
         # a completed market order to Freqtrade as an unfilled order.
         raw_status = str(raw.get("status") or "").lower().replace("-", "_")
-        fill_price = raw.get("fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price"))))
+        fill_price = raw.get(
+            "fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price")))
+        )
         if raw_status == "filled" and filled <= 0 and amount > 0 and fill_price is not None:
             filled = amount
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
@@ -517,17 +627,27 @@ class _MfpCcxtSurface:
             remaining_raw = raw.get("size")
         # MFP may leave size/remaining_size stale in the terminal response.
         # A terminal filled status is authoritative: no quantity remains open.
-        remaining = 0.0 if raw_status == "filled" else (
-            max(0.0, amount - filled) if remaining_raw is None else max(0.0, float(remaining_raw))
+        remaining = (
+            0.0
+            if raw_status == "filled"
+            else (
+                max(0.0, amount - filled)
+                if remaining_raw is None
+                else max(0.0, float(remaining_raw))
+            )
         )
 
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
                 from datetime import datetime
-                timestamp = int(datetime.fromisoformat(
-                    str(raw["created_at"]).replace("Z", "+00:00")
-                ).timestamp() * 1000)
+
+                timestamp = int(
+                    datetime.fromisoformat(
+                        str(raw["created_at"]).replace("Z", "+00:00")
+                    ).timestamp()
+                    * 1000
+                )
             except (TypeError, ValueError):
                 timestamp = None
 
@@ -536,12 +656,20 @@ class _MfpCcxtSurface:
             "clientOrderId": raw.get("client_order_id", raw.get("clientOrderId")),
             "timestamp": timestamp,
             "datetime": raw.get("created_at", raw.get("datetime")),
-            "lastTradeTimestamp": raw.get("settled_at", raw.get("canceled_at", raw.get("updated_at_ms", raw.get("updated_at")))),
+            "lastTradeTimestamp": raw.get(
+                "settled_at",
+                raw.get("canceled_at", raw.get("updated_at_ms", raw.get("updated_at"))),
+            ),
             "symbol": market["symbol"],
-            "type": str(raw.get("type") or raw.get("mode") or raw.get("order_type") or "market").lower(),
+            "type": str(
+                raw.get("type") or raw.get("mode") or raw.get("order_type") or "market"
+            ).lower(),
             "side": str(raw.get("side") or "").lower(),
             "price": raw.get("limit_price", raw.get("price", raw.get("expected_price"))),
-            "average": raw.get("fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price")))),
+            "average": raw.get(
+                "fill_price",
+                raw.get("average_price", raw.get("average", raw.get("avg_fill_price"))),
+            ),
             "amount": amount,
             "filled": filled,
             "remaining": remaining,
@@ -575,17 +703,13 @@ class _MfpAsyncSurface:
             self._stream = None
         self._sync.client.close()
 
-    async def load_markets(
-        self, reload: bool = False, params: dict | None = None
-    ) -> dict:
+    async def load_markets(self, reload: bool = False, params: dict | None = None) -> dict:
         return await asyncio.to_thread(self._sync.load_markets, reload, params)
 
     async def fetch_markets(self, params: dict | None = None) -> list[dict]:
         return await asyncio.to_thread(self._sync.fetch_markets, params)
 
-    async def fetch_ticker(
-        self, symbol: str, params: dict | None = None
-    ) -> dict:
+    async def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
         return await asyncio.to_thread(self._sync.fetch_ticker, symbol, params)
 
     async def fetch_tickers(
@@ -622,8 +746,11 @@ class _MfpAsyncSurface:
             stream = self._stream
         count = min(max(int(limit or 500), 1), 1000)
         events = await stream.history(
-            market["provider"], market["coin"], timeframe,
-            limit=count, start_time=since,
+            market["provider"],
+            market["coin"],
+            timeframe,
+            limit=count,
+            start_time=since,
         )
         return candle_events_to_ohlcv(
             events,
@@ -660,9 +787,7 @@ class _MfpAsyncSurface:
         limit: int | None = None,
         params: dict | None = None,
     ) -> list[dict]:
-        return await asyncio.to_thread(
-            self._sync.fetch_open_orders, symbol, since, limit, params
-        )
+        return await asyncio.to_thread(self._sync.fetch_open_orders, symbol, since, limit, params)
 
     async def cancel_order(
         self,
@@ -689,8 +814,9 @@ class Mfp(Exchange):
         )
     ]
 
-    def _init_ccxt(self, exchange_config: dict[str, Any], sync: bool,
-                   ccxt_kwargs: dict[str, Any]) -> Any:
+    def _init_ccxt(
+        self, exchange_config: dict[str, Any], sync: bool, ccxt_kwargs: dict[str, Any]
+    ) -> Any:
         # Bypass CCXT's exchange registry: MFP is not a CCXT venue.
         if sync:
             return _MfpCcxtSurface(self._config)
@@ -716,9 +842,7 @@ class Mfp(Exchange):
                     if current_loop is loop:
                         loop.create_task(close_coro)
                     else:
-                        asyncio.run_coroutine_threadsafe(
-                            close_coro, loop
-                        ).result(timeout=10)
+                        asyncio.run_coroutine_threadsafe(close_coro, loop).result(timeout=10)
                 else:
                     loop.run_until_complete(close_coro)
             except Exception:

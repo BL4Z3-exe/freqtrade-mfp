@@ -66,7 +66,9 @@ def _verify_position_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             entry_price = float(position["entry_price"])
             leverage = float(position["leverage"])
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"Position row {index} has invalid size/price/leverage (non-numeric).") from exc
+            raise ValueError(
+                f"Position row {index} has invalid size/price/leverage (non-numeric)."
+            ) from exc
 
         if not position_id or not market_id:
             raise ValueError(f"Position row {index} has an empty id or market_id.")
@@ -83,19 +85,19 @@ def _verify_position_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 f"Duplicate open position for market {market_id!r}; MFP is one-way/net-position."
             )
         seen_markets.add(market_id)
-        verified.append({
-            "id": position_id,
-            "market_id": market_id,
-            "side": side,
-            "size": size,
-            "entry_price": entry_price,
-            "leverage": leverage,
-            "margin_mode": margin_mode,
-            "status": status,
-            "optional_fields_present": sorted(
-                set(position) - REQUIRED_POSITION_FIELDS
-            ),
-        })
+        verified.append(
+            {
+                "id": position_id,
+                "market_id": market_id,
+                "side": side,
+                "size": size,
+                "entry_price": entry_price,
+                "leverage": leverage,
+                "margin_mode": margin_mode,
+                "status": status,
+                "optional_fields_present": sorted(set(position) - REQUIRED_POSITION_FIELDS),
+            }
+        )
 
     return verified
 
@@ -116,7 +118,8 @@ def main() -> int:
             if not isinstance(accounts, list):
                 raise TypeError("MFP GET /v1/accounts did not return a data array.")
             matching = [
-                item for item in accounts
+                item
+                for item in accounts
                 if isinstance(item, dict) and str(item.get("id")) == account_id
             ]
             if not matching:
@@ -143,12 +146,15 @@ def main() -> int:
             return 0
     except Exception as exc:
         print(
-            json.dumps({
-                "verification": "FAIL",
-                "error_type": type(exc).__name__,
-                "error": str(exc),
-                "write_requests_sent": 0,
-            }, indent=2),
+            json.dumps(
+                {
+                    "verification": "FAIL",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "write_requests_sent": 0,
+                },
+                indent=2,
+            ),
             file=sys.stderr,
         )
         return 1
