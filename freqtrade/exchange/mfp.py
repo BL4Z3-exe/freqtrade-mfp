@@ -737,21 +737,22 @@ class _MfpCcxtSurface:
         # MFP has returned a terminal filled status with filled_size=0 and
         # stale size=initial_size, while providing a valid execution price.
         # In that specific terminal case, status + fill price prove completion.
-        if raw_status == "filled" and filled == 0 and (
-            fill_price is not None or (not has_explicit_amount and not has_explicit_filled)
-        ):
-            # Older close responses only contain size and terminal status;
-            # canonical MFP responses use initial_size/filled_size/fill_price.
-            filled = amount
-            remaining = 0.0
-        elif raw_status == "filled":
-            remaining = 0.0
-            if filled == 0:
+        if raw_status == "filled":
+            if filled == 0 and (
+                fill_price is not None or (not has_explicit_amount and not has_explicit_filled)
+            ):
+                # Older close responses only contain size and terminal status;
+                # canonical MFP responses use initial_size/filled_size/fill_price.
+                filled = amount
+            elif not math.isclose(filled, amount, rel_tol=1e-9, abs_tol=1e-12):
                 raise OperationalException(
-                    f"MFP order {order_id!r} is marked filled without fill evidence."
+                    f"MFP order {order_id!r} is marked filled with a partial filled_size."
                 )
+            remaining = 0.0
 
-        if status == "open" and (remaining <= 0 or filled >= amount):
+        if status == "open" and not math.isclose(
+            filled + remaining, amount, rel_tol=1e-6, abs_tol=1e-10
+        ):
             raise OperationalException(
                 f"MFP order {order_id!r} is marked working with no executable remainder."
             )
