@@ -578,7 +578,12 @@ class _MfpCcxtSurface:
         result = []
         for raw in rows:
             market = self.markets_by_id.get(str(raw.get("market_id") or ""))
-            if market and (symbol is None or market["symbol"] == symbol):
+            if market is None:
+                raise OperationalException(
+                    "MFP returned a working order for an unknown market; "
+                    "refusing to hide potentially unmanaged exposure."
+                )
+            if symbol is None or market["symbol"] == symbol:
                 normalized = self._normalize_order(raw, market)
                 if normalized["status"] == "open":
                     result.append(normalized)
@@ -589,20 +594,29 @@ class _MfpCcxtSurface:
     ) -> dict:
         result = _unwrap(self.client.cancel_order(order_id))
         if not isinstance(result, dict):
-            return {"id": order_id, "status": "canceled"}
-        # MFP may queue cancellation for an armed/triggered order. Keep it
-        # working until the account stream or direct lookup confirms terminal state.
+            raise OperationalException(
+                f"MFP cancellation response for order {order_id} is invalid; "
+                "the order state must be reconciled with fetch_order."
+            )
+        # A queued cancellation is not terminal. Likewise, an incomplete
+        # acknowledgement must never be interpreted as a confirmed cancellation.
         if result.get("queued") is True:
             status = "open"
         elif result.get("canceled") is True:
             status = "canceled"
         else:
             status = "open"
-        return {"id": str(result.get("id") or order_id), "status": status, "info": result}
+        returned_id = str(result.get("id") or order_id)
+        if returned_id != str(order_id):
+            raise OperationalException(
+                "MFP cancellation response returned a different order id; "
+                "the order state must be reconciled manually."
+            )
+        return {"id": returned_id, "status": status, "info": result}
 
     @staticmethod
     def _normalize_order(raw: dict, market: dict) -> dict:
-        status = str(raw.get("status") or "pending").lower().replace("-", "_")
+        raw_status = str(raw.get("status") or "").lower().replace("-", "_")
         status = {
             "filled": "closed",
             "partially_filled": "open",
@@ -614,54 +628,99 @@ class _MfpCcxtSurface:
             "new": "open",
             "cancel_requested": "open",
             "cancelled": "canceled",
-            "expired": "canceled",
+            "canceled": "canceled",
+            "expired": "expired",
+            "rejected": "rejected",
             "failed": "rejected",
-        }.get(status, status)
+        }.get(raw_status)
+        if status is None:
+            raise OperationalException(
+                f"MFP order has unsupported or missing status {raw_status!r}; "
+                "refusing to guess its lifecycle state."
+            )
 
-        # MFP initial_size is the original quantity; size is remaining quantity
-        # after partial fills.
-        amount = float(
-            raw.get("initial_size", raw.get("original_size", raw.get("amount", raw.get("size", 0))))
-            or 0
+        order_id = str(raw.get("id") or raw.get("order_id") or "")
+        if not order_id:
+            raise OperationalException("MFP returned an order without an id.")
+        side = str(raw.get("side") or "").lower()
+        if side not in {"buy", "sell"}:
+            raise OperationalException(
+                f"MFP order {order_id!r} has unsupported or missing side {side!r}."
+            )
+
+        # MFP initial_size is the original quantity; size is the remaining
+        # quantity after partial fills. Never use the residual size as the
+        # original amount when a filled quantity is also present.
+        amount_raw = raw.get(
+            "initial_size",
+            raw.get("original_size", raw.get("amount")),
         )
-        filled = float(raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0))) or 0)
-        # Live MFP responses observed in the approved lifecycle test can report
-        # status="filled" and a valid fill_price while filled_size is zero and
-        # size still equals initial_size. In that terminal state, status plus
-        # the execution price are the authoritative fill evidence; do not expose
-        # a completed market order to Freqtrade as an unfilled order.
-        raw_status = str(raw.get("status") or "").lower().replace("-", "_")
+        filled_raw = raw.get("filled_size", raw.get("filled", raw.get("executed_size", 0)))
+        remaining_raw = raw.get("remaining_size", raw.get("remaining"))
+        if amount_raw is None and filled_raw in (None, 0, "0", "0.0"):
+            amount_raw = raw.get("size")
+        try:
+            amount = float(amount_raw)
+            filled = float(filled_raw or 0)
+            if remaining_raw is None:
+                remaining_raw = (
+                    0 if raw_status == "filled" else max(0.0, amount - filled)
+                )
+            remaining = float(remaining_raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise OperationalException(
+                f"MFP order {order_id!r} has invalid amount/fill/remaining quantities."
+            ) from exc
+        if (
+            not all(map(math.isfinite, (amount, filled, remaining)))
+            or amount <= 0
+            or filled < 0
+            or remaining < 0
+            or filled > amount
+            or remaining > amount
+        ):
+            raise OperationalException(
+                f"MFP order {order_id!r} has inconsistent or non-finite quantities."
+            )
+
         fill_price = raw.get(
             "fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price")))
         )
-        if raw_status == "filled" and filled <= 0 and amount > 0 and fill_price is not None:
+        # MFP has returned a terminal filled status with filled_size=0 and
+        # stale size=initial_size, while providing a valid execution price.
+        # In that specific terminal case, status + fill price prove completion.
+        if raw_status == "filled" and filled == 0 and fill_price is not None:
             filled = amount
-        remaining_raw = raw.get("remaining_size", raw.get("remaining"))
-        if remaining_raw is None and "initial_size" in raw and "size" in raw:
-            remaining_raw = raw.get("size")
-        # MFP may leave size/remaining_size stale in the terminal response.
-        # A terminal filled status is authoritative: no quantity remains open.
-        remaining = (
-            0.0
-            if raw_status == "filled"
-            else (
-                max(0.0, amount - filled)
-                if remaining_raw is None
-                else max(0.0, float(remaining_raw))
+            remaining = 0.0
+        elif raw_status == "filled":
+            remaining = 0.0
+            if filled == 0:
+                raise OperationalException(
+                    f"MFP order {order_id!r} is marked filled without fill evidence."
+                )
+
+        if status == "open" and remaining == 0 and filled < amount:
+            raise OperationalException(
+                f"MFP order {order_id!r} is working but has no remaining quantity."
             )
-        )
+        if status in {"canceled", "expired", "rejected"} and remaining > 0:
+            # A terminal order cannot still have executable remainder. Some
+            # responses retain stale size, so derive remaining from execution.
+            remaining = max(0.0, amount - filled)
+            if remaining > 0:
+                remaining = 0.0
 
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
                 from datetime import datetime
 
-                timestamp = int(datetime.fromisoformat(str(raw["created_at"])).timestamp() * 1000)
-            except (TypeError, ValueError):
+                timestamp = int(datetime.fromisoformat(str(raw["created_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+            except (TypeError, ValueError, OverflowError):
                 timestamp = None
 
         return {
-            "id": str(raw.get("id") or raw.get("order_id") or ""),
+            "id": order_id,
             "clientOrderId": raw.get("client_order_id", raw.get("clientOrderId")),
             "timestamp": timestamp,
             "datetime": raw.get("created_at", raw.get("datetime")),
@@ -673,12 +732,9 @@ class _MfpCcxtSurface:
             "type": str(
                 raw.get("type") or raw.get("mode") or raw.get("order_type") or "market"
             ).lower(),
-            "side": str(raw.get("side") or "").lower(),
+            "side": side,
             "price": raw.get("limit_price", raw.get("price", raw.get("expected_price"))),
-            "average": raw.get(
-                "fill_price",
-                raw.get("average_price", raw.get("average", raw.get("avg_fill_price"))),
-            ),
+            "average": fill_price,
             "amount": amount,
             "filled": filled,
             "remaining": remaining,
