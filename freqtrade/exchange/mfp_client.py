@@ -321,7 +321,7 @@ class MyFundedPerpsClient:
         """Fetch one order by its server-assigned MFP order id."""
         return self._request("GET", f"/v1/orders/{order_id}")
 
-    def modify_order(  # noqa: C901
+    def modify_order(  # noqa: C901  # noqa: C901
         self,
         order_id: str,
         *,
@@ -455,7 +455,7 @@ class MyFundedPerpsClient:
         return response
 
     @contextmanager
-    def _order_submission_slot(  # noqa: C901
+    def _order_submission_slot(  # noqa: C901  # noqa: C901
         self,
         account_id: str,
         *,
@@ -567,7 +567,7 @@ class MyFundedPerpsClient:
         """Fetch one position by its MFP position id."""
         return self._request("GET", f"/v1/positions/{position_id}")
 
-    def close_position(  # noqa: C901
+    def close_position(  # noqa: C901  # noqa: C901
         self,
         position_id: str,
         expected_price: float | None,
@@ -732,7 +732,7 @@ class MyFundedPerpsClient:
                     recovery="manual_reconciliation",
                 ) from exc
 
-    def set_position_exit_orders(  # noqa: C901
+    def set_position_exit_orders(  # noqa: C901  # noqa: C901
         self,
         position_id: str,
         expected_position_size: float,
@@ -1075,7 +1075,7 @@ class MyFundedPerpsClient:
                 recovery="manual_reconciliation",
             ) from exc
 
-    def create_order(  # noqa: C901
+    def create_order(  # noqa: C901  # noqa: C901
         self,
         market_id: str,
         side: str,
