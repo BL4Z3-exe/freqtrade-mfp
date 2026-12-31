@@ -1249,6 +1249,24 @@ class _MfpAsyncSurface:
         async with self._stream_lock:
             if self._stream is None:
                 self._stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
+            # A drained/disconnected socket fails every topic iterator. Replace
+            # that shared socket once, then allow each topic to resubscribe on
+            # its next Freqtrade fetch; never keep sending requests to a draining
+            # socket merely because the WebSocket object is still non-null.
+            if any(task.done() for task in self._candle_tasks.values()):
+                for task in self._candle_tasks.values():
+                    if not task.done():
+                        task.cancel()
+                for task in self._candle_tasks.values():
+                    if not task.done():
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
+                self._candle_tasks.clear()
+                await self._stream.close()
+                self._stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
+
             stream = self._stream
             await stream.connect()
             task = self._candle_tasks.get(cache_key)
