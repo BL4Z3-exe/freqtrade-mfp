@@ -1,3 +1,5 @@
+import hashlib
+from collections import deque
 from unittest.mock import Mock, patch
 
 import httpx
@@ -7,6 +9,7 @@ from freqtrade.exchange import mfp_client as mfp_client_module
 from freqtrade.exchange.mfp_client import (
     LIVE_API_URL,
     SANDBOX_API_URL,
+    MyFundedPerpsAPIError,
     MyFundedPerpsClient,
 )
 
@@ -1449,17 +1452,17 @@ def test_get_quota_is_shared_across_client_instances(monkeypatch):
     client_two.base_url = client_one.base_url
     client_two.api_key = client_one.api_key
     # Seed the exact per-key hash used by both instances at the limit.
-    import hashlib
-
     state_key = hashlib.sha256(
         f"{client_one.base_url}:{client_one.api_key}".encode("utf-8")
     ).hexdigest()
     with mfp_client_module._API_GET_REQUEST_LOCK:
         mfp_client_module._API_GET_REQUESTS.clear()
-        from collections import deque
-
+        # Keep all 55 entries inside the rolling window but stagger their age.
+        # Each client must then wait for one slot to expire, proving both
+        # instances observe the same process-wide request history.
         mfp_client_module._API_GET_REQUESTS[state_key] = deque(
-            [clock[0] - 1.0] * mfp_client_module._API_GET_REQUEST_LIMIT
+            clock[0] - age
+            for age in range(59, 4, -1)
         )
     client_one._wait_for_get_quota()
     client_two._wait_for_get_quota()
