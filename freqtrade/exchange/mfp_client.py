@@ -545,7 +545,9 @@ class MyFundedPerpsClient:
                 or not math.isfinite(float(expected_price))
                 or float(expected_price) <= 0
             ):
-                raise ValueError("Market position close expected_price must be finite and positive.")
+                raise ValueError(
+                    "Market position close expected_price must be finite and positive."
+                )
             payload["expected_price"] = float(expected_price)
             slippage = options.get("slippageToleranceBps", options.get("slippage_tolerance_bps"))
             if slippage is not None:
@@ -742,14 +744,13 @@ class MyFundedPerpsClient:
                     if isinstance(pair_index, bool) or not isinstance(pair_index, int):
                         raise ValueError("oco_pair_with_operation_index must be an integer.")
                     if pair_index < 0 or pair_index >= len(operations) or pair_index == index:
-                        raise ValueError("oco_pair_with_operation_index is outside the operations list.")
+                        raise ValueError(
+                            "oco_pair_with_operation_index is outside the operations list."
+                        )
                     item["oco_pair_with_operation_index"] = pair_index
                 trail = operation.get("trail")
                 if trail is not None:
-                    if (
-                        not isinstance(trail, dict)
-                        or trail.get("unit") not in {"percent", "price"}
-                    ):
+                    if not isinstance(trail, dict) or trail.get("unit") not in {"percent", "price"}:
                         raise ValueError("trail must contain unit='percent' or unit='price'.")
                     trail_value = self._positive_exit_value(trail.get("value"), "trail value")
                     if trail["unit"] == "percent" and (
@@ -767,7 +768,9 @@ class MyFundedPerpsClient:
             elif kind == "modify":
                 order_id = operation.get("order_id")
                 if not isinstance(order_id, str) or order_id not in seen_order_ids:
-                    raise ValueError("Modify operations must reference an order in expected_orders.")
+                    raise ValueError(
+                        "Modify operations must reference an order in expected_orders."
+                    )
                 item = {"kind": "modify", "order_id": order_id}
                 for field in ("price", "size"):
                     if field in operation:
@@ -836,8 +839,8 @@ class MyFundedPerpsClient:
         self,
         order_id: str,
         *,
-        take_profit_price: float | None | object = ...,
-        stop_loss_price: float | None | object = ...,
+        take_profit_price: float | object | None = ...,
+        stop_loss_price: float | object | None = ...,
         replace_overlapping_exits: bool = False,
         idempotency_key: str | None = None,
     ) -> Any:
@@ -1201,10 +1204,13 @@ class MyFundedPerpsClient:
         ):
             raise ValueError("MFP chase orders cannot carry attached TP/SL.")
         if (
-            any(value is not None for value in (take_profit, stop_loss, stop_loss_trail, replace_exits))
+            any(
+                value is not None
+                for value in (take_profit, stop_loss, stop_loss_trail, replace_exits)
+            )
             and normalized_type not in attached_exit_types
         ):
-                raise ValueError(f"MFP {normalized_type} orders do not support attached TP/SL.")
+            raise ValueError(f"MFP {normalized_type} orders do not support attached TP/SL.")
         if take_profit is not None:
             payload["take_profit_price"] = positive_option(
                 "take_profit_price", "takeProfitPrice", "take_profit_price"
@@ -1219,8 +1225,11 @@ class MyFundedPerpsClient:
                 "price",
             }:
                 raise ValueError("stop_loss_trail must contain unit='percent' or unit='price'.")
+            raw_trail_value = stop_loss_trail.get("value")
+            if raw_trail_value is None or isinstance(raw_trail_value, bool):
+                raise ValueError("stop_loss_trail value must be finite and positive.")
             try:
-                trail_value = float(stop_loss_trail.get("value"))
+                trail_value = float(raw_trail_value)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("stop_loss_trail value must be finite and positive.") from exc
             if not math.isfinite(trail_value) or trail_value <= 0:
@@ -1234,19 +1243,14 @@ class MyFundedPerpsClient:
                     "Percent trailing-stop distance must be between 0.10 and 20 "
                     "with at most two decimal places."
                 )
-            payload["stop_loss_trail"] = {
-                "unit": stop_loss_trail["unit"], "value": trail_value
-            }
+            payload["stop_loss_trail"] = {"unit": stop_loss_trail["unit"], "value": trail_value}
         if replace_exits is not None:
             if not isinstance(replace_exits, bool):
                 raise ValueError("replace_overlapping_exits must be boolean.")
             payload["replace_overlapping_exits"] = replace_exits
 
         reduce_only = option("reduceOnly", "reduce_only")
-        if (
-            reduce_only is True
-            and normalized_type in {"stop_limit", "take_limit"}
-        ):
+        if reduce_only is True and normalized_type in {"stop_limit", "take_limit"}:
             raise ValueError(
                 f"Reduce-only {normalized_type} orders must use "
                 "set_position_exit_orders with execution_type='limit'."
