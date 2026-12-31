@@ -258,6 +258,88 @@ class MyFundedPerpsClient:
         """Fetch one order by its server-assigned MFP order id."""
         return self._request("GET", f"/v1/orders/{order_id}")
 
+    def modify_order(
+        self,
+        order_id: str,
+        *,
+        price: float | None = None,
+        size: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Edit a working MFP order after reconciling its current state."""
+        if not self.allow_order_submission:
+            raise RuntimeError("Order modification is disabled until explicitly enabled.")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id is required.")
+        if price is None and size is None:
+            raise ValueError("Supply price and/or size to modify.")
+        payload: dict[str, float] = {}
+        if price is not None:
+            payload["price"] = self._positive_exit_value(price, "order price")
+        if size is not None:
+            payload["size"] = self._positive_exit_value(size, "order size")
+
+        account_id = self.account_id
+        if not account_id:
+            raise ValueError("MFP_ACCOUNT_ID is required to modify orders.")
+        current_response = self.get_order(order_id)
+        current = (
+            current_response.get("data", current_response)
+            if isinstance(current_response, dict)
+            else current_response
+        )
+        if isinstance(current, dict):
+            current = current.get("order", current)
+        if not isinstance(current, dict) or str(current.get("id") or "") != order_id:
+            raise MyFundedPerpsAPIError(
+                "MFP direct order lookup did not return the requested order.",
+                recovery="manual_reconciliation",
+            )
+        status = str(current.get("status") or "").lower()
+        if status not in {"pending", "working", "resting", "partially_filled", "cancel_requested"}:
+            raise MyFundedPerpsAPIError(
+                f"MFP order {order_id!r} is not in a modifiable working state ({status!r})."
+            )
+        order_type = str(current.get("type") or current.get("order_type") or "market").lower()
+        if order_type == "chase":
+            raise ValueError("MFP chase orders cannot be modified; cancel and replace them.")
+
+        reduce_only = current.get("reduce_only", current.get("reduceOnly", False))
+        if not isinstance(reduce_only, bool):
+            raise MyFundedPerpsAPIError(
+                "MFP order reduce_only flag is malformed; refusing modification."
+            )
+        market_id = current.get("market_id")
+        if not isinstance(market_id, str) or not market_id:
+            raise MyFundedPerpsAPIError(
+                "MFP order is missing market_id; policy category cannot be verified."
+            )
+        with self._order_submission_slot(
+            account_id,
+            opening=not reduce_only,
+            market_id=market_id,
+        ) as mark_attempt:
+            mark_attempt()
+            try:
+                return self._request(
+                    "PATCH",
+                    f"/v1/orders/{order_id}",
+                    payload=payload,
+                    idempotency_key=idempotency_key or str(uuid4()),
+                )
+            except MyFundedPerpsAPIError as exc:
+                if exc.status_code in {403, 409, 422}:
+                    self.invalidate_trading_policy(account_id)
+                # A PATCH outcome is not replayed. The caller must fetch the
+                # order and compare the effective state before making a new edit.
+                if exc.recovery == "check_status":
+                    raise MyFundedPerpsAPIError(
+                        "MFP order modification outcome is ambiguous. Fetch the order "
+                        "before making another edit; no PATCH was replayed.",
+                        recovery="manual_reconciliation",
+                    ) from exc
+                raise
+
     def get_trading_policy(self, account_id: str | None = None) -> Any:
         """Read the effective account trading rules before sizing or execution."""
         target = account_id or self.account_id
