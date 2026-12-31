@@ -1216,3 +1216,72 @@ def test_mfp_fetch_positions_rejects_unknown_status_instead_of_dropping_row():
     )
     with pytest.raises(OperationalException, match="unsupported or missing status"):
         surface.fetch_positions()
+
+def test_mfp_live_order_quantity_evidence_accepts_exact_entry_snapshot():
+    from scripts.mfp_live_order_lifecycle_test import _order_quantity_evidence
+
+    assert _order_quantity_evidence(
+        {
+            "status": "filled",
+            "initial_size": "0.001",
+            "filled_size": 0,
+            "fill_price": "49002.2",
+            "position_size_after": "0.001",
+        },
+        0.001,
+        0.001,
+    )
+
+
+def test_mfp_live_order_quantity_evidence_accepts_exact_close_snapshot():
+    from scripts.mfp_live_order_lifecycle_test import _order_quantity_evidence
+
+    assert _order_quantity_evidence(
+        {
+            "status": "filled",
+            "initial_size": "0.001",
+            "filled_size": 0,
+            "fill_price": "49006.2",
+            "position_size_after": 0,
+        },
+        0.001,
+        0.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        {
+            "status": "filled",
+            "initial_size": "0.001",
+            "filled_size": 0,
+            "fill_price": "49002.2",
+        },
+        {
+            "status": "filled",
+            "initial_size": "0.001",
+            "filled_size": 0,
+            "fill_price": "49002.2",
+            "position_size_after": "0.0005",
+        },
+        {
+            "status": "filled",
+            "initial_size": "0.001",
+            "filled_size": "0.0005",
+            "fill_price": "49002.2",
+            "position_size_after": "0.001",
+        },
+        {
+            "status": "open",
+            "initial_size": "0.001",
+            "filled_size": "0.001",
+            "fill_price": "49002.2",
+            "position_size_after": "0.001",
+        },
+    ],
+)
+def test_mfp_live_order_quantity_evidence_rejects_unproven_or_partial_fill(order):
+    from scripts.mfp_live_order_lifecycle_test import _order_quantity_evidence
+
+    assert not _order_quantity_evidence(order, 0.001, 0.001)
