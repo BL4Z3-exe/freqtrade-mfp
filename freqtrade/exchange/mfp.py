@@ -866,6 +866,45 @@ class _MfpCcxtSurface:
         return self.normalize_open_orders(rows, symbol)
 
 
+    def set_position_exit_orders(
+        self,
+        position_id: str,
+        expected_position_size: float,
+        expected_orders: list[dict],
+        operations: list[dict],
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Expose MFP's atomic, snapshot-checked TP/SL OCO endpoint."""
+        return _unwrap(
+            self.client.set_position_exit_orders(
+                position_id,
+                expected_position_size,
+                expected_orders,
+                operations,
+                idempotency_key=idempotency_key,
+            )
+        )
+
+    def set_attached_exits(
+        self,
+        order_id: str,
+        *,
+        take_profit_price: float | None | object = ...,
+        stop_loss_price: float | None | object = ...,
+        replace_overlapping_exits: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Expose MFP's attached TP/SL update for eligible working entries."""
+        return _unwrap(
+            self.client.set_attached_exits(
+                order_id,
+                take_profit_price=take_profit_price,
+                stop_loss_price=stop_loss_price,
+                replace_overlapping_exits=replace_overlapping_exits,
+                idempotency_key=idempotency_key,
+            )
+        )
+
     def cancel_order(
         self, order_id: str, symbol: str | None = None, params: dict | None = None
     ) -> dict:
@@ -1435,6 +1474,41 @@ class _MfpAsyncSurface:
             return await asyncio.to_thread(self._sync.normalize_open_orders, rows, symbol)
         return await asyncio.to_thread(self._sync.fetch_open_orders, symbol, since, limit, params)
 
+    async def set_position_exit_orders(
+        self,
+        position_id: str,
+        expected_position_size: float,
+        expected_orders: list[dict],
+        operations: list[dict],
+        idempotency_key: str | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(
+            self._sync.set_position_exit_orders,
+            position_id,
+            expected_position_size,
+            expected_orders,
+            operations,
+            idempotency_key,
+        )
+
+    async def set_attached_exits(
+        self,
+        order_id: str,
+        *,
+        take_profit_price: float | None | object = ...,
+        stop_loss_price: float | None | object = ...,
+        replace_overlapping_exits: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(
+            self._sync.set_attached_exits,
+            order_id,
+            take_profit_price=take_profit_price,
+            stop_loss_price=stop_loss_price,
+            replace_overlapping_exits=replace_overlapping_exits,
+            idempotency_key=idempotency_key,
+        )
+
     async def cancel_order(
         self,
         order_id: str,
@@ -1467,6 +1541,42 @@ class Mfp(Exchange):
         if sync:
             return _MfpCcxtSurface(self._config)
         return _MfpAsyncSurface(self._config)
+
+    def set_position_exit_orders(
+        self,
+        position_id: str,
+        expected_position_size: float,
+        expected_orders: list[dict],
+        operations: list[dict],
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Place/modify/cancel protective TP/SL levels as an atomic OCO batch."""
+        api = self._api
+        return api.set_position_exit_orders(
+            position_id,
+            expected_position_size,
+            expected_orders,
+            operations,
+            idempotency_key,
+        )
+
+    def set_attached_exits(
+        self,
+        order_id: str,
+        *,
+        take_profit_price: float | None | object = ...,
+        stop_loss_price: float | None | object = ...,
+        replace_overlapping_exits: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        """Set or remove TP/SL attached to an eligible MFP working entry."""
+        return self._api.set_attached_exits(
+            order_id,
+            take_profit_price=take_profit_price,
+            stop_loss_price=stop_loss_price,
+            replace_overlapping_exits=replace_overlapping_exits,
+            idempotency_key=idempotency_key,
+        )
 
     def _lev_prep(self, pair: str, leverage: float, side: Any, accept_fail: bool = False) -> None:
         # MFP applies leverage atomically as part of POST /v1/orders.
