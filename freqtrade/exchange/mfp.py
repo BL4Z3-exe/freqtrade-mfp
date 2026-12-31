@@ -494,7 +494,7 @@ class _MfpCcxtSurface:
         count = min(max(int(limit or 500), 1), 1000)
 
         async def load() -> list[list]:
-            stream = MyFundedPerpsMarketStream()
+            stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
             try:
                 await stream.connect()
                 events = await stream.history(
@@ -998,7 +998,7 @@ class _MfpAsyncSurface:
             raise OperationalException(f"Unknown MFP pair: {symbol}")
         async with self._stream_lock:
             if self._stream is None:
-                self._stream = MyFundedPerpsMarketStream()
+                self._stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
             await self._stream.connect()
             stream = self._stream
         count = min(max(int(limit or 500), 1), 1000)
