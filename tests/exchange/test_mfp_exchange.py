@@ -1676,10 +1676,9 @@ def test_mfp_stoploss_capability_advertises_market_only_protection():
     assert Mfp._ft_has_futures["stop_price_param"] == "stopPrice"
     assert Mfp._ft_has_futures["stop_price_prop"] == "stopPrice"
     assert Mfp._ft_has_futures["stoploss_order_types"] == {"market": "stop_market"}
-    exchange = object.__new__(Mfp)
-    assert exchange._get_stop_order_type("market") == ("stop_market", "market")
+    assert Mfp._get_stop_order_type(None, "market") == ("stop_market", "market")
     with pytest.raises(Exception, match="stop-market protection only"):
-        exchange._get_stop_order_type("limit")
+        Mfp._get_stop_order_type(None, "limit")
 
 
 def test_mfp_adapter_maps_ccxt_edit_order_amount_to_market_units():
