@@ -680,7 +680,7 @@ class _MfpCcxtSurface:
             )
         )
 
-    def create_order(  # noqa: C901  # noqa: C901
+    def create_order(  # noqa: C901
         self,
         symbol: str,
         order_type: str,
@@ -1274,7 +1274,7 @@ class _MfpAsyncSurface:
         self._account_stream = None
         self._sync.client.close()
 
-    async def _consume_account_stream(  # noqa: C901self) -> None:  # noqa: C901
+    async def _consume_account_stream(self) -> None:  # noqa: C901
         stream = self._account_stream
         if stream is None:
             return
