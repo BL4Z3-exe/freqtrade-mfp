@@ -475,11 +475,9 @@ class MyFundedPerpsClient:
         client_order_id: str | None = None,
         idempotency_key: str | None = None,
         account_id: str | None = None,
+        order_params: dict[str, Any] | None = None,
     ) -> Any:
-        """Submit an order only after explicit live-order opt-in.
-
-        Always obtain a fresh quote first and use its midpoint as expected_price.
-        """
+        """Submit a documented MFP order type after explicit write opt-in."""
         target, stable_client_order_id = self._validate_create_order(
             market_id,
             side,
@@ -490,18 +488,200 @@ class MyFundedPerpsClient:
             client_order_id,
             account_id,
         )
+        normalized_type = str(order_type or "market").lower()
+        supported_types = {
+            "market",
+            "limit",
+            "chase",
+            "stop_market",
+            "stop_limit",
+            "take_market",
+            "take_limit",
+            "take_profit",
+            "conditional",
+        }
+        if normalized_type not in supported_types:
+            raise ValueError(
+                f"Unsupported MFP order type {normalized_type!r}; "
+                f"expected one of {', '.join(sorted(supported_types))}."
+            )
+        options = order_params or {}
+
+        def option(*names: str) -> Any:
+            for name in names:
+                if name in options:
+                    return options[name]
+            return None
+
+        def positive_option(label: str, *names: str) -> float:
+            raw = option(*names)
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{label} must be finite and positive.") from exc
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{label} must be finite and positive.")
+            return value
+
         payload: dict[str, Any] = {
             "account_id": target,
             "market_id": market_id,
             "side": side,
-            "size": size,
-            "expected_price": self._fresh_expected_price(market_id, side, size),
-            "leverage": leverage,
+            "size": float(size),
+            "leverage": float(leverage),
             "margin_mode": margin_mode,
             "client_order_id": stable_client_order_id,
+            "type": normalized_type,
         }
-        if order_type != "market":
-            payload["type"] = order_type
+
+        if normalized_type == "market":
+            payload["expected_price"] = self._fresh_expected_price(market_id, side, size)
+        elif normalized_type == "limit":
+            if option("limitPrice", "limit_price") is not None:
+                payload["limit_price"] = positive_option("limit_price", "limitPrice", "limit_price")
+            elif expected_price is not None:
+                try:
+                    limit_price = float(expected_price)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("limit_price must be finite and positive.") from exc
+                if not math.isfinite(limit_price) or limit_price <= 0:
+                    raise ValueError("limit_price must be finite and positive.")
+                payload["limit_price"] = limit_price
+            else:
+                raise ValueError("limit orders require limit_price.")
+        elif normalized_type == "chase":
+            payload["chase_offset"] = positive_option(
+                "chase_offset", "chaseOffset", "chase_offset"
+            )
+        elif normalized_type in {"stop_market", "take_market", "take_profit"}:
+            payload["trigger_price"] = positive_option(
+                "trigger_price", "triggerPrice", "trigger_price"
+            )
+        elif normalized_type in {"stop_limit", "take_limit"}:
+            payload["trigger_price"] = positive_option(
+                "trigger_price", "triggerPrice", "trigger_price"
+            )
+            payload["limit_price"] = positive_option(
+                "limit_price", "limitPrice", "limit_price"
+            )
+        elif normalized_type == "conditional":
+            payload["trigger_price"] = positive_option(
+                "trigger_price", "triggerPrice", "trigger_price"
+            )
+            trigger_market_id = option("triggerMarketId", "trigger_market_id")
+            trigger_direction = option("triggerDirection", "trigger_direction")
+            if not isinstance(trigger_market_id, str) or not trigger_market_id.strip():
+                raise ValueError("conditional orders require trigger_market_id.")
+            if trigger_market_id == market_id:
+                raise ValueError("conditional trigger_market_id must differ from market_id.")
+            if not isinstance(trigger_direction, str) or not trigger_direction.strip():
+                raise ValueError("conditional orders require trigger_direction.")
+            payload["trigger_market_id"] = trigger_market_id
+            payload["trigger_direction"] = trigger_direction
+
+        if normalized_type == "chase":
+            chase_cap = option("chaseCapPrice", "chase_cap_price")
+            if chase_cap is not None:
+                payload["chase_cap_price"] = positive_option(
+                    "chase_cap_price", "chaseCapPrice", "chase_cap_price"
+                )
+
+        if normalized_type == "limit":
+            tif = option("timeInForce", "time_in_force")
+            if tif is not None:
+                tif = str(tif).lower()
+                if tif not in {"gtc", "ioc", "fok", "gtd"}:
+                    raise ValueError("time_in_force must be gtc, ioc, fok, or gtd.")
+                payload["time_in_force"] = tif
+            gtd = option("gtdExpiresAt", "gtd_expires_at")
+            if payload.get("time_in_force") == "gtd":
+                if isinstance(gtd, bool):
+                    raise ValueError("gtd_expires_at must be a positive Unix millisecond timestamp.")
+                try:
+                    gtd_value = int(gtd)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(
+                        "gtd_expires_at must be a positive Unix millisecond timestamp."
+                    ) from exc
+                if gtd_value <= 0:
+                    raise ValueError("gtd_expires_at must be a positive Unix millisecond timestamp.")
+                payload["gtd_expires_at"] = gtd_value
+            elif gtd is not None:
+                raise ValueError("gtd_expires_at is valid only with time_in_force='gtd'.")
+            marketable_ack = option(
+                "marketableLimitAcknowledged", "marketable_limit_acknowledged"
+            )
+            if marketable_ack is not None:
+                if not isinstance(marketable_ack, bool):
+                    raise ValueError("marketable_limit_acknowledged must be boolean.")
+                payload["marketable_limit_acknowledged"] = marketable_ack
+        elif option("timeInForce", "time_in_force", "gtdExpiresAt", "gtd_expires_at") is not None:
+            raise ValueError("time_in_force and gtd_expires_at are supported only for limit orders.")
+
+        if normalized_type == "market":
+            slippage = option("slippageToleranceBps", "slippage_tolerance_bps")
+            if slippage is not None:
+                try:
+                    slippage_value = float(slippage)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("slippage_tolerance_bps must be finite and positive.") from exc
+                if not math.isfinite(slippage_value) or slippage_value <= 0:
+                    raise ValueError("slippage_tolerance_bps must be finite and positive.")
+                payload["slippage_tolerance_bps"] = slippage_value
+        elif option("slippageToleranceBps", "slippage_tolerance_bps") is not None:
+            raise ValueError("slippage_tolerance_bps is supported only for market orders.")
+
+        attached_exit_types = {
+            "market", "limit", "stop_market", "stop_limit", "take_market", "take_limit"
+        }
+        take_profit = option("takeProfitPrice", "take_profit_price")
+        stop_loss = option("stopLossPrice", "stop_loss_price")
+        stop_loss_trail = option("stopLossTrail", "stop_loss_trail")
+        replace_exits = option("replaceOverlappingExits", "replace_overlapping_exits")
+        if normalized_type == "chase" and any(
+            value is not None for value in (take_profit, stop_loss, stop_loss_trail, replace_exits)
+        ):
+            raise ValueError("MFP chase orders cannot carry attached TP/SL.")
+        if any(value is not None for value in (take_profit, stop_loss, stop_loss_trail, replace_exits)):
+            if normalized_type not in attached_exit_types:
+                raise ValueError(f"MFP {normalized_type} orders do not support attached TP/SL.")
+        if take_profit is not None:
+            payload["take_profit_price"] = positive_option(
+                "take_profit_price", "takeProfitPrice", "take_profit_price"
+            )
+        if stop_loss is not None:
+            payload["stop_loss_price"] = positive_option(
+                "stop_loss_price", "stopLossPrice", "stop_loss_price"
+            )
+        if stop_loss_trail is not None:
+            if not isinstance(stop_loss_trail, dict) or stop_loss_trail.get("unit") not in {
+                "percent", "price"
+            }:
+                raise ValueError("stop_loss_trail must contain unit='percent' or unit='price'.")
+            try:
+                trail_value = float(stop_loss_trail.get("value"))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("stop_loss_trail value must be finite and positive.") from exc
+            if not math.isfinite(trail_value) or trail_value <= 0:
+                raise ValueError("stop_loss_trail value must be finite and positive.")
+            payload["stop_loss_trail"] = {
+                "unit": stop_loss_trail["unit"], "value": trail_value
+            }
+        if replace_exits is not None:
+            if not isinstance(replace_exits, bool):
+                raise ValueError("replace_overlapping_exits must be boolean.")
+            payload["replace_overlapping_exits"] = replace_exits
+
+        reduce_only = option("reduceOnly", "reduce_only")
+        if normalized_type == "take_profit":
+            if reduce_only is False:
+                raise ValueError("take_profit orders must be reduce_only.")
+            payload["reduce_only"] = True
+        elif reduce_only is not None:
+            if not isinstance(reduce_only, bool):
+                raise ValueError("reduce_only must be boolean.")
+            payload["reduce_only"] = reduce_only
+
         return self._submit_order_with_reconciliation(
             payload, stable_client_order_id, idempotency_key
         )
