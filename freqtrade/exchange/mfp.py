@@ -680,7 +680,7 @@ class _MfpCcxtSurface:
             )
         )
 
-    def create_order(  # noqa: C901
+    def create_order(  # noqa: C901  # noqa: C901
         self,
         symbol: str,
         order_type: str,
@@ -929,7 +929,7 @@ class _MfpCcxtSurface:
             raise OperationalException("MFP order edit requires a new price and/or amount.")
         response = _unwrap(
             self.client.modify_order(
-                str(id),
+                str(order_id),
                 price=changes.get("price"),
                 size=changes.get("size"),
                 idempotency_key=(params or {}).get("idempotencyKey"),
@@ -1263,17 +1263,18 @@ class _MfpAsyncSurface:
             self._stream = None
         if self._account_stream is not None:
             self._account_stream.close()
-        if self._account_stream_task is not None:
-            self._account_stream_task.cancel()
+        account_task = self._account_stream_task
+        if account_task is not None:
+            account_task.cancel()
             try:
-                await self._account_stream_task
+                await account_task
             except asyncio.CancelledError:
                 pass
             self._account_stream_task = None
         self._account_stream = None
         self._sync.client.close()
 
-    async def _consume_account_stream(self) -> None:  # noqa: C901
+    async def _consume_account_stream(  # noqa: C901self) -> None:  # noqa: C901
         stream = self._account_stream
         if stream is None:
             return
@@ -1591,7 +1592,7 @@ class _MfpAsyncSurface:
     ) -> dict:
         return await asyncio.to_thread(
             self._sync.edit_order,
-            id,
+            order_id,
             symbol,
             order_type,
             side,
