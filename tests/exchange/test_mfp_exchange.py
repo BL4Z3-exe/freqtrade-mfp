@@ -1462,3 +1462,75 @@ def test_adapter_routes_reduce_only_take_profit_as_native_protection_order():
     assert surface.client.captured["order_params"]["triggerPrice"] == 52000
     assert result["reduceOnly"] is True
     assert result["status"] == "open"
+
+
+def test_async_surface_uses_fresh_account_stream_for_positions_and_working_orders():
+    import asyncio
+
+    from freqtrade.exchange.mfp_stream import MyFundedPerpsAccountState
+
+    surface = object.__new__(_MfpAsyncSurface)
+    surface._sync = SimpleNamespace(
+        client=SimpleNamespace(account_id="account-1"),
+        normalize_positions=lambda rows, symbols: [
+            {"id": row["id"], "symbol": row["symbol"]} for row in rows
+        ],
+        normalize_open_orders=lambda rows, symbol: [
+            {"id": row["id"], "symbol": row["symbol"]} for row in rows
+        ],
+        fetch_positions=lambda *args: pytest.fail("REST positions should not be polled."),
+        fetch_open_orders=lambda *args: pytest.fail("REST orders should not be polled."),
+    )
+    surface._account_state = MyFundedPerpsAccountState()
+    surface._account_state.apply({"type": "hello", "stream_id": "stream-1", "resumed": False})
+    surface._account_state.apply(
+        {
+            "type": "snapshot",
+            "seq": 1,
+            "time": 1000,
+            "account_id": "account-1",
+            "account": {"id": "account-1"},
+            "orders": [{"id": "working-1", "status": "working", "symbol": "BTC/USDT:USDT"}],
+            "positions": [{"id": "position-1", "status": "open", "symbol": "BTC/USDT:USDT"}],
+        }
+    )
+    surface._account_state.apply({"type": "snapshot_end", "seq": 2, "time": 1001})
+
+    async def ensure_stream():
+        return True
+
+    surface._ensure_account_stream = ensure_stream
+
+    async def run():
+        positions = await surface.fetch_positions(["BTC/USDT:USDT"])
+        orders = await surface.fetch_open_orders("BTC/USDT:USDT")
+        return positions, orders
+
+    positions, orders = asyncio.run(run())
+    assert positions == [{"id": "position-1", "symbol": "BTC/USDT:USDT"}]
+    assert orders == [{"id": "working-1", "symbol": "BTC/USDT:USDT"}]
+
+
+def test_async_surface_falls_back_to_rest_when_account_stream_is_stale():
+    import asyncio
+
+    surface = object.__new__(_MfpAsyncSurface)
+    surface._sync = SimpleNamespace(
+        client=SimpleNamespace(account_id="account-1"),
+        fetch_positions=lambda symbols, params: [{"id": "rest-position"}],
+        fetch_open_orders=lambda symbol, since, limit, params: [{"id": "rest-order"}],
+    )
+
+    async def ensure_stream():
+        return False
+
+    surface._ensure_account_stream = ensure_stream
+
+    async def run():
+        positions = await surface.fetch_positions()
+        orders = await surface.fetch_open_orders()
+        return positions, orders
+
+    positions, orders = asyncio.run(run())
+    assert positions == [{"id": "rest-position"}]
+    assert orders == [{"id": "rest-order"}]
