@@ -638,15 +638,16 @@ class _MfpCcxtSurface:
         account_id = self.client.account_id
         if not account_id:
             raise OperationalException("Set MFP_ACCOUNT_ID or exchange.account_id.")
-        if not params.get("reduceOnly") and market.get("reduce_only"):
+        is_reduce_only = bool(params.get("reduceOnly")) or normalized_order_type == "take_profit"
+        if not is_reduce_only and market.get("reduce_only"):
             raise OperationalException(
                 f"MFP marks {symbol} reduce-only; opening or increasing exposure is forbidden."
             )
-        if not params.get("reduceOnly") and not market.get("active", True):
+        if not is_reduce_only and not market.get("active", True):
             raise OperationalException(f"MFP has disabled trading for {symbol}.")
         if side.lower() not in {"buy", "sell"}:
             raise OperationalException(f"Unsupported MFP order side: {side!r}.")
-        if params.get("reduceOnly") and normalized_order_type == "market":
+        if is_reduce_only and normalized_order_type == "market":
             response = self._create_reduce_only_order(symbol, side, amount, params, market)
         else:
             response = self._create_open_order(
