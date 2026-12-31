@@ -1260,6 +1260,46 @@ class _MfpAsyncSurface:
                     await stream.reconnect_fresh()
                     self._account_state.reset()
                     continue
+
+                # Keep event-driven policy changes in the same cache used by
+                # the order preflight. Do not poll the policy endpoint on a timer.
+                if frame.get("type") in {"snapshot", "account"}:
+                    account_id = str(frame.get("account_id") or "")
+                    account = frame.get("account")
+                    changes = frame.get("changes")
+                    candidate = (
+                        account.get("trading_policy")
+                        if isinstance(account, dict)
+                        else None
+                    )
+                    if candidate is None:
+                        candidate = frame.get("trading_policy")
+                    if candidate is None and isinstance(changes, dict):
+                        candidate = changes.get("trading_policy")
+                    if account_id and isinstance(candidate, dict) and isinstance(
+                        candidate.get("limits"), dict
+                    ):
+                        policy = dict(candidate)
+                        if frame.get("locked_out") is True:
+                            policy["manual_trading_blocked"] = True
+                        self._sync.client.cache_trading_policy(account_id, policy)
+                    elif account_id and (
+                        "locked_out" in frame
+                        or (
+                            isinstance(changes, dict)
+                            and any(
+                                key in changes
+                                for key in (
+                                    "trading_policy",
+                                    "manual_trading_blocked",
+                                    "copy_follower_locked",
+                                    "copy_scope_blocked",
+                                )
+                            )
+                        )
+                    ):
+                        self._sync.client.invalidate_trading_policy(account_id)
+
                 if self._account_state.ready and not self._account_state.stale:
                     self._account_stream_ready.set()
         except asyncio.CancelledError:
@@ -1277,6 +1317,9 @@ class _MfpAsyncSurface:
             return bool(account_id and account_id in self._account_state.snapshot_accounts)
         async with self._account_stream_lock:
             if self._account_stream_task is None or self._account_stream_task.done():
+                if self._account_stream is not None:
+                    self._account_stream.close()
+                    self._account_stream = None
                 self._account_state.reset()
                 self._account_stream_ready.clear()
                 self._account_stream = MyFundedPerpsStream(api_key=self._sync.client.api_key)
