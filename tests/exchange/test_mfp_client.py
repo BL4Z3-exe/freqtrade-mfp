@@ -1290,3 +1290,81 @@ def test_modify_order_rejects_chase_and_terminal_order_before_patch():
             client.modify_order("filled-1", price=49000)
         assert transport.request.call_count == 2
         client.close()
+
+
+def test_gtc_limit_omits_time_in_force_from_mfp_payload():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "gtc-limit-1"}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-gtc",
+            allow_order_submission=True,
+        )
+        client.create_order(
+            market_id="binance|BTCUSDT",
+            side="buy",
+            size=0.001,
+            expected_price=None,
+            leverage=1,
+            order_type="limit",
+            order_params={"limitPrice": 49000, "timeInForce": "gtc"},
+        )
+        payload = transport.request.call_args_list[-1].kwargs["json"]
+        assert payload["type"] == "limit"
+        assert payload["limit_price"] == 49000
+        assert "time_in_force" not in payload
+        client.close()
+
+
+@pytest.mark.parametrize("order_type", ["stop_limit", "take_limit"])
+def test_reduce_only_stop_limit_and_take_limit_must_use_position_exit_batch(order_type):
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-reduce-limit",
+            allow_order_submission=True,
+        )
+        with pytest.raises(ValueError, match="set_position_exit_orders"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="sell",
+                size=0.001,
+                expected_price=None,
+                leverage=1,
+                order_type=order_type,
+                order_params={
+                    "triggerPrice": 48000,
+                    "limitPrice": 47950,
+                    "reduceOnly": True,
+                },
+            )
+        assert transport.request.call_count == 0
+        client.close()
+
+
+@pytest.mark.parametrize("trail", [0.099, 20.01, 1.234, 0.125])
+def test_percent_trailing_stop_rejects_out_of_range_or_overprecision(trail):
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-trail",
+            allow_order_submission=True,
+        )
+        with pytest.raises(ValueError, match="two decimal places"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=49000,
+                leverage=1,
+                order_type="market",
+                order_params={"stopLossTrail": {"unit": "percent", "value": trail}},
+            )
+        assert transport.request.call_count == 0
+        client.close()
