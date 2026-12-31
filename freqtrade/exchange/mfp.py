@@ -929,7 +929,7 @@ class _MfpCcxtSurface:
             raise OperationalException("MFP order edit requires a new price and/or amount.")
         response = _unwrap(
             self.client.modify_order(
-                str(order_id),
+                str(id),
                 price=changes.get("price"),
                 size=changes.get("size"),
                 idempotency_key=(params or {}).get("idempotencyKey"),
@@ -1592,7 +1592,7 @@ class _MfpAsyncSurface:
     ) -> dict:
         return await asyncio.to_thread(
             self._sync.edit_order,
-            order_id,
+            id,
             symbol,
             order_type,
             side,
