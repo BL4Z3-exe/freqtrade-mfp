@@ -1430,8 +1430,6 @@ def test_mutating_request_is_never_retried_after_429(monkeypatch):
 
 
 def test_get_quota_is_shared_across_client_instances(monkeypatch):
-    import time as time_module
-
     clock = [100.0]
     sleeps = []
 
@@ -1444,12 +1442,6 @@ def test_get_quota_is_shared_across_client_instances(monkeypatch):
 
     monkeypatch.setattr(mfp_client_module.time, "monotonic", fake_monotonic)
     monkeypatch.setattr(mfp_client_module.time, "sleep", fake_sleep)
-    key = "quota-key"
-    with mfp_client_module._API_GET_REQUEST_LOCK:
-        mfp_client_module._API_GET_REQUESTS[key] = __import__("collections").deque(
-            [clock[0] - 1.0] * mfp_client_module._API_GET_REQUEST_LIMIT
-        )
-
     client_one = object.__new__(MyFundedPerpsClient)
     client_one.base_url = "https://sandbox.myfundedperpetuals.com"
     client_one.api_key = "fp_test_quota"
