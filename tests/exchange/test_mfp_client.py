@@ -464,6 +464,7 @@ def test_position_close_timeout_is_ambiguous_and_never_retried():
         assert transport.request.call_args_list[1].args[:2] == ("GET", "/v1/orders")
         client.close()
 
+
 def test_position_close_recovers_ambiguous_post_by_stable_client_order_id():
     import httpx
 
@@ -535,6 +536,7 @@ def test_mutating_http_5xx_requires_status_reconciliation():
         assert exc.value.recovery == "check_status"
         assert transport.request.call_count == 1
         client.close()
+
 
 def test_mfp_api_errors_follow_ccxt_exchange_error_hierarchy():
     import ccxt
