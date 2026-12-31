@@ -1620,3 +1620,63 @@ def test_mfp_non_unit_contract_size_quotes_use_native_market_units():
     ticker = surface.fetch_ticker("ES/USD:USD")
     assert surface.client.quoted_size == 100
     assert ticker["last"] == 6025.25
+
+
+def test_mfp_adapter_routes_freqtrade_stoploss_as_reduce_only_stop_market():
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "account-stoploss"
+        captured = None
+
+        def create_order(self, **kwargs):
+            self.captured = kwargs
+            return {
+                "id": "stoploss-1",
+                "status": "working",
+                "side": "sell",
+                "type": "stop_market",
+                "initial_size": "0.001",
+                "filled_size": "0",
+                "remaining_size": "0.001",
+                "trigger_price": "48000",
+                "reduce_only": True,
+            }
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "binance|BTCUSDT",
+        "symbol": "BTC/USDT:USDT",
+        "active": True,
+        "contractSize": 1,
+        "category": "crypto",
+        "info": {"contract_size": 1, "size_step": 0.001, "min_size": 0.001},
+    }
+    surface.market = lambda symbol: market
+    result = surface.create_order(
+        "BTC/USDT:USDT",
+        "stop_market",
+        "sell",
+        0.001,
+        None,
+        params={"stopPrice": 48000, "reduceOnly": True},
+    )
+    assert surface.client.captured["order_type"] == "stop_market"
+    assert surface.client.captured["order_params"]["stopPrice"] == 48000
+    assert surface.client.captured["order_params"]["marketCategory"] == "crypto"
+    assert result["stopPrice"] == "48000"
+    assert result["reduceOnly"] is True
+    assert result["status"] == "open"
+
+
+def test_mfp_stoploss_capability_advertises_market_only_protection():
+    from freqtrade.exchange.mfp import Mfp
+
+    assert Mfp._ft_has_futures["stoploss_on_exchange"] is True
+    assert Mfp._ft_has_futures["stop_price_param"] == "stopPrice"
+    assert Mfp._ft_has_futures["stop_price_prop"] == "stopPrice"
+    assert Mfp._ft_has_futures["stoploss_order_types"] == {"market": "stop_market"}
+    exchange = object.__new__(Mfp)
+    assert exchange._get_stop_order_type("market") == ("stop_market", "market")
+    with pytest.raises(Exception, match="stop-market protection only"):
+        exchange._get_stop_order_type("limit")
