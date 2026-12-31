@@ -344,6 +344,7 @@ class _MfpCcxtSurface:
                 "info": raw,
                 "provider": provider,
                 "coin": coin,
+                "category": raw.get("category"),
                 "reduce_only": bool(raw.get("reduce_only", False)),
                 "max_leverage": raw.get("effective_max_leverage", raw.get("max_leverage")),
             }
@@ -643,7 +644,11 @@ class _MfpCcxtSurface:
                 idempotency_key=params.get("idempotencyKey"),
                 client_order_id=params.get("clientOrderId"),
                 order_type=normalized_type,
-                order_params=params,
+                order_params={
+                    **params,
+                    "marketId": market["id"],
+                    "marketCategory": market.get("category"),
+                },
             )
         )
 
@@ -657,6 +662,10 @@ class _MfpCcxtSurface:
         market: dict,
         account_id: str,
     ) -> dict:
+        policy_params = dict(params)
+        policy_params["marketId"] = market["id"]
+        if market.get("category"):
+            policy_params["marketCategory"] = str(market["category"])
         return _unwrap(
             self.client.create_order(
                 market_id=market["id"],
@@ -669,7 +678,7 @@ class _MfpCcxtSurface:
                 account_id=account_id,
                 client_order_id=params.get("clientOrderId"),
                 idempotency_key=params.get("idempotencyKey"),
-                order_params=params,
+                order_params=policy_params,
             )
         )
 
