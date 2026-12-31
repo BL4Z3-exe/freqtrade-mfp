@@ -113,7 +113,7 @@ class MyFundedPerpsClient:
 
     def _wait_for_get_quota(self) -> None:
         """Coordinate all GET calls made by this API key in this process."""
-        key = hashlib.sha256(f"{self.base_url}:{self.api_key}".encode("utf-8")).hexdigest()
+        key = hashlib.sha256(f"{self.base_url}:{self.api_key}".encode()).hexdigest()
         while True:
             with _API_GET_REQUEST_LOCK:
                 now = time.monotonic()
