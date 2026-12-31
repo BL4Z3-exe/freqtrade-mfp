@@ -594,7 +594,10 @@ def test_mfp_api_errors_follow_ccxt_exchange_error_hierarchy():
 def test_limit_order_maps_limit_price_gtd_and_attached_exits_without_market_quote():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"id": "limit-1"}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "limit-1"}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
@@ -643,7 +646,10 @@ def test_limit_order_maps_limit_price_gtd_and_attached_exits_without_market_quot
 def test_stop_limit_order_maps_trigger_and_limit_fields():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"id": "stop-limit-1"}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "stop-limit-1"}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
@@ -669,7 +675,10 @@ def test_stop_limit_order_maps_trigger_and_limit_fields():
 def test_take_profit_order_is_always_reduce_only():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"id": "tp-1"}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "tp-1"}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
