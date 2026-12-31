@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import math
 import os
+import threading
+import time
+from contextlib import contextmanager
+from collections.abc import Iterator
 from typing import Any, Self
 from uuid import uuid4
 
@@ -18,6 +22,13 @@ import httpx
 
 LIVE_API_URL = "https://developers.myfundedperpetuals.com"
 SANDBOX_API_URL = "https://sandbox.myfundedperpetuals.com"
+
+# Share account cooldowns across client instances in this process so multiple
+# strategies cannot independently bypass the same account's placement spacing.
+_ACCOUNT_ORDER_STATE_LOCK = threading.Lock()
+_ACCOUNT_ORDER_LOCKS: dict[str, threading.RLock] = {}
+_ACCOUNT_ORDER_POLICY: dict[str, tuple[float, dict[str, Any], int]] = {}
+_ACCOUNT_LAST_ORDER_ATTEMPT: dict[str, float] = {}
 
 
 class MyFundedPerpsAPIError(ccxt.ExchangeError):
@@ -253,6 +264,66 @@ class MyFundedPerpsClient:
         if not target:
             raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
         return self._request("GET", f"/v1/accounts/{target}/trading-policy")
+
+    @contextmanager
+    def _order_submission_slot(
+        self, account_id: str, *, opening: bool
+    ) -> Iterator[Any]:
+        """Serialize order attempts and enforce the account's policy cooldown."""
+        state_key = f"{self.base_url}:{account_id}"
+        with _ACCOUNT_ORDER_STATE_LOCK:
+            account_lock = _ACCOUNT_ORDER_LOCKS.setdefault(state_key, threading.RLock())
+
+        with account_lock:
+            now = time.monotonic()
+            with _ACCOUNT_ORDER_STATE_LOCK:
+                cached = _ACCOUNT_ORDER_POLICY.get(state_key)
+            if cached is None or now - cached[0] >= 60:
+                response = self.get_trading_policy(account_id)
+                policy = response.get("data", response) if isinstance(response, dict) else response
+                if not isinstance(policy, dict) or not isinstance(policy.get("limits"), dict):
+                    raise MyFundedPerpsAPIError(
+                        "MFP trading-policy response is incomplete; refusing order placement."
+                    )
+                raw_cooldown = policy["limits"].get("order_cooldown_ms", 0)
+                try:
+                    cooldown_ms = int(raw_cooldown or 0)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise MyFundedPerpsAPIError(
+                        "MFP trading policy contains an invalid order_cooldown_ms."
+                    ) from exc
+                if cooldown_ms < 0 or isinstance(raw_cooldown, bool):
+                    raise MyFundedPerpsAPIError(
+                        "MFP trading policy contains an invalid order_cooldown_ms."
+                    )
+                with _ACCOUNT_ORDER_STATE_LOCK:
+                    _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), policy, cooldown_ms)
+            else:
+                _, policy, cooldown_ms = cached
+
+            if policy.get("manual_trading_blocked") is True:
+                raise MyFundedPerpsAPIError(
+                    "MFP trading policy blocks manual trading for this account.",
+                    code="manual_trading_blocked",
+                )
+            if opening and policy.get("opening_exposure_restricted") is True:
+                raise MyFundedPerpsAPIError(
+                    "MFP trading policy currently restricts opening or increasing exposure.",
+                    code="opening_exposure_restricted",
+                )
+
+            with _ACCOUNT_ORDER_STATE_LOCK:
+                last_attempt = _ACCOUNT_LAST_ORDER_ATTEMPT.get(state_key)
+            if last_attempt is not None and cooldown_ms:
+                delay = cooldown_ms / 1000.0 - (time.monotonic() - last_attempt)
+                if delay > 0:
+                    time.sleep(delay)
+
+            def mark_attempt() -> None:
+                with _ACCOUNT_ORDER_STATE_LOCK:
+                    _ACCOUNT_LAST_ORDER_ATTEMPT[state_key] = time.monotonic()
+
+            yield mark_attempt
 
     def get_position(self, position_id: str) -> Any:
         """Fetch one position by its MFP position id."""
@@ -535,8 +606,7 @@ class MyFundedPerpsClient:
         if normalized_type != "market":
             payload["type"] = normalized_type
 
-        if normalized_type == "market":
-            payload["expected_price"] = self._fresh_expected_price(market_id, side, size)
+        needs_fresh_quote = normalized_type == "market"
         elif normalized_type == "limit":
             if option("limitPrice", "limit_price") is not None:
                 payload["limit_price"] = positive_option("limit_price", "limitPrice", "limit_price")
@@ -675,6 +745,8 @@ class MyFundedPerpsClient:
 
         reduce_only = option("reduceOnly", "reduce_only")
         if normalized_type == "take_profit":
+            if reduce_only is not None and not isinstance(reduce_only, bool):
+                raise ValueError("reduce_only must be boolean.")
             if reduce_only is False:
                 raise ValueError("take_profit orders must be reduce_only.")
             payload["reduce_only"] = True
@@ -683,6 +755,10 @@ class MyFundedPerpsClient:
                 raise ValueError("reduce_only must be boolean.")
             payload["reduce_only"] = reduce_only
 
-        return self._submit_order_with_reconciliation(
-            payload, stable_client_order_id, idempotency_key
-        )
+        with self._order_submission_slot(target, opening=not payload.get("reduce_only", False)) as mark_attempt:
+            if needs_fresh_quote:
+                payload["expected_price"] = self._fresh_expected_price(market_id, side, size)
+            mark_attempt()
+            return self._submit_order_with_reconciliation(
+                payload, stable_client_order_id, idempotency_key
+            )
