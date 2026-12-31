@@ -73,9 +73,10 @@ def _position_timestamp_ms(value: Any) -> int | None:
         # MFP may serialize Unix seconds or milliseconds depending on API version.
         return int(numeric if numeric >= 100_000_000_000 else numeric * 1000)
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        iso_value = str(value).replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(iso_value)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=UTC)
+            parsed = datetime.fromisoformat(f"{iso_value}+00:00")
         timestamp = parsed.timestamp()
     except (TypeError, ValueError, OverflowError) as exc:
         raise OperationalException("MFP position opened_at timestamp is invalid.") from exc
@@ -84,7 +85,7 @@ def _position_timestamp_ms(value: Any) -> int | None:
     return int(timestamp * 1000)
 
 
-def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict[str, Any]:
+def _normalize_position_row(raw: dict[str, Any], market: dict[str, Any]) -> dict[str, Any]:  # noqa: C901
     """Validate and convert one canonical MFP position row into CCXT fields."""
     side = str(raw.get("side") or "").lower()
     if side not in {"long", "short"}:
@@ -724,7 +725,7 @@ class _MfpCcxtSurface:
         return {"id": returned_id, "status": status, "info": result}
 
     @staticmethod
-    def _normalize_order(raw: dict, market: dict) -> dict:
+    def _normalize_order(raw: dict, market: dict) -> dict:  # noqa: C901
         raw_status = str(raw.get("status") or "").lower().replace("-", "_")
         status = {
             "filled": "closed",
@@ -780,6 +781,8 @@ class _MfpCcxtSurface:
                 # Legacy/alternate response shape reports residual size and
                 # executed size without initial_size.
                 amount_raw = float(raw["size"]) + filled
+            if amount_raw is None:
+                raise ValueError("order amount is missing")
             amount = float(amount_raw)
             if remaining_raw is None:
                 remaining_raw = (
@@ -845,12 +848,7 @@ class _MfpCcxtSurface:
             try:
                 from datetime import datetime
 
-                timestamp = int(
-                    datetime.fromisoformat(
-                        str(raw["created_at"]).replace("Z", "+00:00")
-                    ).timestamp()
-                    * 1000
-                )
+                timestamp = _position_timestamp_ms(raw["created_at"])
             except (TypeError, ValueError, OverflowError):
                 timestamp = None
 
