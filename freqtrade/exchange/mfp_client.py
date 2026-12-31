@@ -266,51 +266,131 @@ class MyFundedPerpsClient:
         return self._request("GET", f"/v1/accounts/{target}/trading-policy")
 
     @contextmanager
+    def invalidate_trading_policy(self, account_id: str | None = None) -> None:
+        """Invalidate the advisory policy after a relevant rejection or config change."""
+        target = account_id or self.account_id
+        if not target:
+            return
+        state_key = f"{self.base_url}:{target}"
+        with _ACCOUNT_ORDER_STATE_LOCK:
+            _ACCOUNT_ORDER_POLICY.pop(state_key, None)
+
+    def refresh_trading_policy(self, account_id: str | None = None) -> Any:
+        """Fetch and cache policy on account selection or an explicit refresh."""
+        target = account_id or self.account_id
+        if not target:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        response = self.get_trading_policy(target)
+        policy = response.get("data", response) if isinstance(response, dict) else response
+        if not isinstance(policy, dict) or not isinstance(policy.get("limits"), dict):
+            raise MyFundedPerpsAPIError(
+                "MFP trading-policy response is incomplete; refusing order placement."
+            )
+        raw_cooldown = policy["limits"].get("order_cooldown_ms", 0)
+        try:
+            cooldown_ms = int(raw_cooldown or 0)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise MyFundedPerpsAPIError(
+                "MFP trading policy contains an invalid order_cooldown_ms."
+            ) from exc
+        if cooldown_ms < 0 or isinstance(raw_cooldown, bool):
+            raise MyFundedPerpsAPIError(
+                "MFP trading policy contains an invalid order_cooldown_ms."
+            )
+        state_key = f"{self.base_url}:{target}"
+        with _ACCOUNT_ORDER_STATE_LOCK:
+            _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), policy, cooldown_ms)
+        return response
+
     def _order_submission_slot(
-        self, account_id: str, *, opening: bool
+        self,
+        account_id: str,
+        *,
+        opening: bool,
+        market_id: str | None = None,
+        market_category: str | None = None,
     ) -> Iterator[Any]:
-        """Serialize order attempts and enforce the account's policy cooldown."""
+        """Serialize writes and enforce cached MFP locks, restrictions and cooldown."""
         state_key = f"{self.base_url}:{account_id}"
         with _ACCOUNT_ORDER_STATE_LOCK:
             account_lock = _ACCOUNT_ORDER_LOCKS.setdefault(state_key, threading.RLock())
 
         with account_lock:
-            now = time.monotonic()
             with _ACCOUNT_ORDER_STATE_LOCK:
                 cached = _ACCOUNT_ORDER_POLICY.get(state_key)
-            if cached is None or now - cached[0] >= 60:
-                response = self.get_trading_policy(account_id)
-                policy = response.get("data", response) if isinstance(response, dict) else response
-                if not isinstance(policy, dict) or not isinstance(policy.get("limits"), dict):
-                    raise MyFundedPerpsAPIError(
-                        "MFP trading-policy response is incomplete; refusing order placement."
-                    )
-                raw_cooldown = policy["limits"].get("order_cooldown_ms", 0)
-                try:
-                    cooldown_ms = int(raw_cooldown or 0)
-                except (TypeError, ValueError, OverflowError) as exc:
-                    raise MyFundedPerpsAPIError(
-                        "MFP trading policy contains an invalid order_cooldown_ms."
-                    ) from exc
-                if cooldown_ms < 0 or isinstance(raw_cooldown, bool):
-                    raise MyFundedPerpsAPIError(
-                        "MFP trading policy contains an invalid order_cooldown_ms."
-                    )
+            # MFP says policy is event-refreshed, not polled on a timer. Load it
+            # once for this selected account and invalidate after relevant 4xx.
+            if cached is None:
+                self.refresh_trading_policy(account_id)
                 with _ACCOUNT_ORDER_STATE_LOCK:
-                    _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), policy, cooldown_ms)
-            else:
-                _, policy, cooldown_ms = cached
+                    cached = _ACCOUNT_ORDER_POLICY.get(state_key)
+            if cached is None:
+                raise MyFundedPerpsAPIError(
+                    "MFP trading policy could not be cached; refusing order placement."
+                )
+            _, policy, cooldown_ms = cached
 
-            if policy.get("manual_trading_blocked") is True:
+            def policy_bool(name: str) -> bool:
+                value = policy.get(name, False)
+                if not isinstance(value, bool):
+                    raise MyFundedPerpsAPIError(
+                        f"MFP trading policy field {name!r} is malformed; refusing order."
+                    )
+                return value
+
+            if policy_bool("manual_trading_blocked"):
                 raise MyFundedPerpsAPIError(
                     "MFP trading policy blocks manual trading for this account.",
                     code="manual_trading_blocked",
                 )
-            if opening and policy.get("opening_exposure_restricted") is True:
+            if policy_bool("copy_follower_locked"):
                 raise MyFundedPerpsAPIError(
-                    "MFP trading policy currently restricts opening or increasing exposure.",
-                    code="opening_exposure_restricted",
+                    "MFP copy-trading follower lock blocks manual orders, including exits.",
+                    code="copy_follower_locked",
                 )
+            if opening:
+                if policy_bool("opening_exposure_restricted") or policy.get("restriction") is not None:
+                    raise MyFundedPerpsAPIError(
+                        "MFP trading policy restricts opening or increasing exposure.",
+                        code="opening_exposure_restricted",
+                    )
+                if policy_bool("copy_scope_blocked"):
+                    raise MyFundedPerpsAPIError(
+                        "MFP copy-trading group is outside this credential's full account scope.",
+                        code="copy_scope_blocked",
+                    )
+
+                halt = policy.get("trading_halt")
+                if halt is not None:
+                    if not isinstance(halt, dict):
+                        raise MyFundedPerpsAPIError(
+                            "MFP trading-halt policy is malformed; refusing new exposure."
+                        )
+                    platform_halt = halt.get("platform", False)
+                    categories = halt.get("categories", [])
+                    if not isinstance(platform_halt, bool) or not isinstance(categories, list) or any(
+                        not isinstance(item, str) for item in categories
+                    ):
+                        raise MyFundedPerpsAPIError(
+                            "MFP trading-halt policy is malformed; refusing new exposure."
+                        )
+                    if platform_halt:
+                        raise MyFundedPerpsAPIError(
+                            "MFP platform-wide trading halt blocks new exposure.",
+                            code="trading_halt",
+                        )
+                    if categories:
+                        if not market_category:
+                            raise MyFundedPerpsAPIError(
+                                "MFP halted market categories cannot be checked because "
+                                "the market category is unavailable.",
+                                code="trading_halt",
+                            )
+                        if market_category.casefold() in {item.casefold() for item in categories}:
+                            raise MyFundedPerpsAPIError(
+                                f"MFP trading halt blocks category {market_category!r}.",
+                                code="trading_halt",
+                            )
 
             with _ACCOUNT_ORDER_STATE_LOCK:
                 last_attempt = _ACCOUNT_LAST_ORDER_ATTEMPT.get(state_key)
@@ -324,6 +404,7 @@ class MyFundedPerpsClient:
                     _ACCOUNT_LAST_ORDER_ATTEMPT[state_key] = time.monotonic()
 
             yield mark_attempt
+
 
     def get_position(self, position_id: str) -> Any:
         """Fetch one position by its MFP position id."""
@@ -422,7 +503,12 @@ class MyFundedPerpsClient:
         if not account_id:
             raise ValueError("MFP_ACCOUNT_ID is required to enforce account trading policy.")
         stable_client_order_id = str(payload["client_order_id"])
-        with self._order_submission_slot(account_id, opening=False) as mark_attempt:
+        with self._order_submission_slot(
+            account_id,
+            opening=False,
+            market_id=options.get("marketId", options.get("market_id")),
+            market_category=options.get("marketCategory", options.get("market_category")),
+        ) as mark_attempt:
             mark_attempt()
             try:
                 return self._request(
@@ -571,6 +657,8 @@ class MyFundedPerpsClient:
                 idempotency_key=idempotency_key or str(uuid4()),
             )
         except MyFundedPerpsAPIError as exc:
+            if exc.status_code in {403, 409, 422}:
+                self.invalidate_trading_policy()
             if exc.recovery != "check_status":
                 raise
             try:
@@ -829,7 +917,12 @@ class MyFundedPerpsClient:
                 raise ValueError("reduce_only must be boolean.")
             payload["reduce_only"] = reduce_only
 
-        with self._order_submission_slot(target, opening=not payload.get("reduce_only", False)) as mark_attempt:
+        with self._order_submission_slot(
+            target,
+            opening=not payload.get("reduce_only", False),
+            market_id=market_id,
+            market_category=option("marketCategory", "market_category"),
+        ) as mark_attempt:
             if needs_fresh_quote:
                 payload["expected_price"] = self._fresh_expected_price(market_id, side, size)
             mark_attempt()
