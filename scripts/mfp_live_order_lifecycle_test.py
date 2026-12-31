@@ -223,12 +223,6 @@ def _submit_and_confirm(
     report["entry_order_quantity_verified"] = _order_quantity_evidence(
         final_order, SIZE, SIZE
     )
-    if not report["entry_order_quantity_verified"]:
-        raise RuntimeError(
-            "MFP reported a terminal entry, but order quantity/fill-price/position-after "
-            "evidence did not prove exactly 0.001 BTC. Reconcile the account manually; "
-            "do not rerun this workflow."
-        )
 
 
 def _close_and_verify(
@@ -254,8 +248,8 @@ def _close_and_verify(
     position = matching[0]
     position_id = str(position.get("id") or "")
     position_size = number(position.get("size"), "position size")
-    if not position_id or position_size > SIZE + max(step, SIZE * 0.001):
-        raise RuntimeError("Position identity/size did not match this test; refusing close.")
+    if not position_id or position_size > SIZE + max(1e-12, SIZE * 1e-8):
+        raise RuntimeError("Position identity/size exceeds the approved test size; refusing close.")
     entry_position_exact = abs(position_size - SIZE) <= max(1e-12, SIZE * 1e-8)
     report["entry_position_quantity_verified"] = entry_position_exact
     working = rows(client.get_orders(account_id=account_id, status="working", limit=100), "orders")
@@ -304,6 +298,11 @@ def _close_and_verify(
     report["final_working_orders"] = 0
     if final_positions:
         raise RuntimeError("Account is not flat after close; inspect all positions manually.")
+    if not report.get("entry_order_quantity_verified"):
+        raise RuntimeError(
+            "The position was closed, but the entry order response did not prove exactly "
+            "0.001 BTC execution."
+        )
     if not report.get("entry_position_quantity_verified"):
         raise RuntimeError(
             "The position was closed, but its entry size did not equal exactly 0.001 BTC."
