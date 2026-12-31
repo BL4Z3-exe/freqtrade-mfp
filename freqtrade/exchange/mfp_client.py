@@ -91,7 +91,7 @@ class MyFundedPerpsClient:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def _request(
+    def _request(  # noqa: C901
         self,
         method: str,
         path: str,
