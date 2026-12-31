@@ -113,9 +113,7 @@ class MyFundedPerpsClient:
 
     def _wait_for_get_quota(self) -> None:
         """Coordinate all GET calls made by this API key in this process."""
-        key = hashlib.sha256(
-            f"{self.base_url}:{self.api_key}".encode("utf-8")
-        ).hexdigest()
+        key = hashlib.sha256(f"{self.base_url}:{self.api_key}".encode("utf-8")).hexdigest()
         while True:
             with _API_GET_REQUEST_LOCK:
                 now = time.monotonic()
@@ -583,9 +581,7 @@ class MyFundedPerpsClient:
         if not position_id:
             raise ValueError("position_id is required.")
         if size is not None and (
-            isinstance(size, bool)
-            or not math.isfinite(float(size))
-            or float(size) <= 0
+            isinstance(size, bool) or not math.isfinite(float(size)) or float(size) <= 0
         ):
             raise ValueError("Position close size must be finite and positive.")
         normalized_type = str(order_type or "market").lower()
