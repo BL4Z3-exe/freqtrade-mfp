@@ -1296,3 +1296,88 @@ def test_mfp_live_order_quantity_evidence_rejects_unproven_or_partial_fill(order
     from scripts.mfp_live_order_lifecycle_test import _order_quantity_evidence
 
     assert not _order_quantity_evidence(order, 0.001, 0.001)
+
+def test_adapter_routes_native_limit_order_fields_without_market_fallback():
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "account-1"
+        captured = None
+
+        def create_order(self, **kwargs):
+            self.captured = kwargs
+            return {
+                "id": "limit-1",
+                "status": "working",
+                "side": "buy",
+                "type": "limit",
+                "initial_size": "0.01",
+                "filled_size": "0",
+                "remaining_size": "0.01",
+                "limit_price": "49000",
+            }
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "binance|BTCUSDT",
+        "symbol": "BTC/USDT:USDT",
+        "active": True,
+        "info": {"contract_size": 1},
+    }
+    surface.market = lambda symbol: market
+    result = surface.create_order(
+        "BTC/USDT:USDT",
+        "limit",
+        "buy",
+        0.01,
+        49000,
+        params={"timeInForce": "ioc", "clientOrderId": "limit-client"},
+    )
+    assert surface.client.captured["order_type"] == "limit"
+    assert surface.client.captured["order_params"]["timeInForce"] == "ioc"
+    assert surface.client.captured["client_order_id"] == "limit-client"
+    assert result["type"] == "limit"
+    assert result["price"] == "49000"
+    assert result["status"] == "open"
+
+
+def test_adapter_routes_reduce_only_take_profit_as_native_protection_order():
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "account-1"
+        captured = None
+
+        def create_order(self, **kwargs):
+            self.captured = kwargs
+            return {
+                "id": "take-profit-1",
+                "status": "working",
+                "side": "sell",
+                "type": "take_profit",
+                "initial_size": "0.01",
+                "filled_size": "0",
+                "remaining_size": "0.01",
+                "trigger_price": "52000",
+                "reduce_only": True,
+            }
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "binance|BTCUSDT",
+        "symbol": "BTC/USDT:USDT",
+        "active": False,
+        "info": {"contract_size": 1},
+    }
+    surface.market = lambda symbol: market
+    result = surface.create_order(
+        "BTC/USDT:USDT",
+        "take_profit",
+        "sell",
+        0.01,
+        params={"triggerPrice": 52000},
+    )
+    assert surface.client.captured["order_type"] == "take_profit"
+    assert surface.client.captured["order_params"]["triggerPrice"] == 52000
+    assert result["reduceOnly"] is True
+    assert result["status"] == "open"
