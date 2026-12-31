@@ -265,6 +265,45 @@ class _MfpCcxtSurface:
             symbol = str(
                 raw.get("freqtrade_symbol") or raw.get("ccxt_symbol") or f"{base}/{quote}:{quote}"
             )
+            # Freqtrade amounts are expressed in contracts; MFP order sizes
+            # are expressed in market units. Preserve the catalogue multiplier
+            # and convert at the REST boundary instead of rejecting CME markets.
+            try:
+                contract_size = float(raw.get("contract_size") or 1)
+                size_step = float(raw.get("size_step", raw.get("amount_step", 0.001)))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise OperationalException(
+                    f"MFP market {market_id!r} has invalid contract_size or size_step."
+                ) from exc
+            if (
+                not math.isfinite(contract_size)
+                or contract_size <= 0
+                or not math.isfinite(size_step)
+                or size_step <= 0
+            ):
+                raise OperationalException(
+                    f"MFP market {market_id!r} has invalid contract_size or size_step."
+                )
+            raw_min_size = raw.get("min_size", raw.get("min_amount"))
+            raw_max_size = raw.get("max_size")
+            try:
+                min_contracts = (
+                    float(raw_min_size) / contract_size if raw_min_size is not None else None
+                )
+                max_contracts = (
+                    float(raw_max_size) / contract_size if raw_max_size is not None else None
+                )
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise OperationalException(
+                    f"MFP market {market_id!r} has invalid min/max size."
+                ) from exc
+            if any(
+                value is not None and (not math.isfinite(value) or value <= 0)
+                for value in (min_contracts, max_contracts)
+            ):
+                raise OperationalException(
+                    f"MFP market {market_id!r} has invalid min/max size."
+                )
             # The official catalogue uses trading_enabled and reduce_only.
             active = raw.get("trading_enabled", raw.get("active", raw.get("is_active", True)))
             market = {
@@ -279,17 +318,18 @@ class _MfpCcxtSurface:
                 "swap": True,
                 "future": False,
                 "active": bool(active),
-                "contract": False,
+                "contract": True,
+                "contractSize": contract_size,
                 "linear": True,
                 "inverse": False,
                 "precision": {
-                    "amount": raw.get("size_step", raw.get("amount_step", 0.001)),
+                    "amount": size_step / contract_size,
                     "price": raw.get("tick_size", raw.get("price_step", 0.01)),
                 },
                 "limits": {
                     "amount": {
-                        "min": raw.get("min_size", raw.get("min_amount")),
-                        "max": raw.get("max_size"),
+                        "min": min_contracts,
+                        "max": max_contracts,
                     },
                     "cost": {"min": raw.get("min_notional"), "max": None},
                     "leverage": {
@@ -539,8 +579,9 @@ class _MfpCcxtSurface:
             raise OperationalException(
                 f"No MFP {closing_side} position is available to reduce for {symbol}."
             )
-        close_size = float(amount)
-        contract_size = float(position.get("contractSize") or 1)
+        close_contracts = float(amount)
+        contract_size = float(position.get("contractSize") or market.get("contractSize") or 1)
+        close_size = close_contracts * contract_size
         raw_position_size = position.get("info", {}).get("size")
         position_size = (
             float(raw_position_size)
@@ -549,9 +590,10 @@ class _MfpCcxtSurface:
         )
         if not math.isfinite(close_size) or close_size <= 0:
             raise OperationalException("MFP reduce-only size must be finite and positive.")
-        if position_size and close_size > position_size:
+        if position_size and close_size > position_size + max(1e-12, position_size * 1e-9):
             raise OperationalException(
-                f"Requested MFP close size {close_size} exceeds open position size {position_size}."
+                f"Requested MFP close size {close_size} market units "
+                f"({close_contracts} contracts) exceeds open position size {position_size}."
             )
         normalized_type = str(order_type).lower()
         expected_price: float | None = price
@@ -600,7 +642,7 @@ class _MfpCcxtSurface:
             self.client.create_order(
                 market_id=market["id"],
                 side=side.lower(),
-                size=float(amount),
+                size=float(amount) * float(market.get("contractSize") or 1),
                 expected_price=price,
                 leverage=float(params.get("leverage", 1)),
                 margin_mode=str(params.get("marginMode", "cross")),
@@ -629,12 +671,41 @@ class _MfpCcxtSurface:
             )
         market = self.market(symbol)
         params = params or {}
-        market_contract_size = float(market.get("info", {}).get("contract_size") or 1)
-        if market_contract_size != 1:
+        market_contract_size = float(market.get("contractSize") or 1)
+        if not math.isfinite(market_contract_size) or market_contract_size <= 0:
+            raise OperationalException(f"MFP market {symbol} has invalid contractSize.")
+        try:
+            amount_contracts = float(amount)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise OperationalException("MFP order amount must be finite and positive.") from exc
+        if not math.isfinite(amount_contracts) or amount_contracts <= 0:
+            raise OperationalException("MFP order amount must be finite and positive.")
+        market_size = amount_contracts * market_contract_size
+        size_step = float(
+            market.get("info", {}).get("size_step")
+            or market.get("info", {}).get("amount_step")
+            or market_contract_size
+        )
+        min_market_size = float(
+            market.get("info", {}).get("min_size")
+            or market.get("info", {}).get("min_amount")
+            or size_step
+        )
+        size_tolerance = max(1e-12, abs(market_size) * 1e-9)
+        if not math.isfinite(size_step) or size_step <= 0:
+            raise OperationalException(f"MFP market {symbol} has invalid size_step.")
+        if not math.isclose(
+            market_size / size_step,
+            round(market_size / size_step),
+            rel_tol=0.0,
+            abs_tol=1e-8,
+        ):
             raise OperationalException(
-                f"MFP market {symbol} uses contract_size={market_contract_size}; "
-                "non-unit contract sizing is not enabled until Freqtrade order "
-                "amount conversion is validated end to end."
+                f"MFP order size {market_size} is not a multiple of market size_step {size_step}."
+            )
+        if market_size + size_tolerance < min_market_size:
+            raise OperationalException(
+                f"MFP order size {market_size} is below market min_size {min_market_size}."
             )
         supported_order_types = {
             "market",
