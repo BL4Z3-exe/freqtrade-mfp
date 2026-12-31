@@ -85,3 +85,32 @@ async def test_connect_sends_required_bearer_authorization(monkeypatch):
     await stream.close()
     assert captured["url"] == MARKET_STREAM_URL
     assert captured["additional_headers"] == {"Authorization": "Bearer fp_live_example"}
+
+
+@pytest.mark.asyncio
+async def test_history_requests_share_global_30_per_minute_quota(monkeypatch):
+    from freqtrade.exchange import mfp_market_stream as module
+
+    with module._HISTORY_REQUEST_LOCK:
+        module._HISTORY_REQUEST_TIMES.clear()
+        module._HISTORY_REQUEST_TIMES.extend([100.0 + i * 0.01 for i in range(30)])
+
+    clock = [159.0]
+    sleeps = []
+
+    def fake_monotonic():
+        return clock[0]
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        clock[0] += delay
+
+    monkeypatch.setattr(module.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(module.asyncio, "sleep", fake_sleep)
+    stream = MyFundedPerpsMarketStream(api_key="fp_test_example")
+    await stream._wait_for_history_quota()
+    assert len(sleeps) == 1
+    assert sleeps[0] >= 0.7
+    with module._HISTORY_REQUEST_LOCK:
+        assert len(module._HISTORY_REQUEST_TIMES) == 30
+        assert module._HISTORY_REQUEST_TIMES[-1] == clock[0]
