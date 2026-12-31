@@ -306,9 +306,7 @@ class _MfpCcxtSurface:
                 value is not None and (not math.isfinite(value) or value <= 0)
                 for value in (min_contracts, max_contracts)
             ):
-                raise OperationalException(
-                    f"MFP market {market_id!r} has invalid min/max size."
-                )
+                raise OperationalException(f"MFP market {market_id!r} has invalid min/max size.")
             # The official catalogue uses trading_enabled and reduce_only.
             active = raw.get("trading_enabled", raw.get("active", raw.get("is_active", True)))
             market = {
@@ -542,7 +540,6 @@ class _MfpCcxtSurface:
         rows = _strict_rows(self.client.get_positions(), "positions")
         return self.normalize_positions(rows, symbols)
 
-
     def fetch_ohlcv(
         self,
         symbol: str,
@@ -683,7 +680,7 @@ class _MfpCcxtSurface:
             )
         )
 
-    def create_order(
+    def create_order(  # noqa: C901
         self,
         symbol: str,
         order_type: str,
@@ -761,7 +758,9 @@ class _MfpCcxtSurface:
             try:
                 maximum_leverage = float(maximum_leverage)
             except (TypeError, ValueError, OverflowError) as exc:
-                raise OperationalException(f"MFP market {symbol} has invalid maximum leverage.") from exc
+                raise OperationalException(
+                    f"MFP market {symbol} has invalid maximum leverage."
+                ) from exc
             if not math.isfinite(maximum_leverage) or maximum_leverage <= 0:
                 raise OperationalException(f"MFP market {symbol} has invalid maximum leverage.")
             if requested_leverage > maximum_leverage:
@@ -866,7 +865,6 @@ class _MfpCcxtSurface:
         )
         return self.normalize_open_orders(rows, symbol)
 
-
     def set_position_exit_orders(
         self,
         position_id: str,
@@ -890,8 +888,8 @@ class _MfpCcxtSurface:
         self,
         order_id: str,
         *,
-        take_profit_price: float | None | object = ...,
-        stop_loss_price: float | None | object = ...,
+        take_profit_price: float | object | None = ...,
+        stop_loss_price: float | object | None = ...,
         replace_overlapping_exits: bool = False,
         idempotency_key: str | None = None,
     ) -> dict:
@@ -908,7 +906,7 @@ class _MfpCcxtSurface:
 
     def edit_order(
         self,
-        id: str,
+        id: str,  # noqa: A002
         symbol: str,
         order_type: str,
         side: str,
@@ -1065,9 +1063,7 @@ class _MfpCcxtSurface:
             position_before_evidence = raw.get(
                 "position_size_before", raw.get("positionSizeBefore")
             )
-            position_after_evidence = raw.get(
-                "position_size_after", raw.get("positionSizeAfter")
-            )
+            position_after_evidence = raw.get("position_size_after", raw.get("positionSizeAfter"))
             if position_before_evidence is not None and position_after_evidence is not None:
                 try:
                     before_value = float(position_before_evidence)
@@ -1097,9 +1093,7 @@ class _MfpCcxtSurface:
                     raise OperationalException(
                         f"MFP order {order_id!r} is marked filled but has no execution price."
                     )
-                position_after_raw = raw.get(
-                    "position_size_after", raw.get("positionSizeAfter")
-                )
+                position_after_raw = raw.get("position_size_after", raw.get("positionSizeAfter"))
                 if position_after_raw is None:
                     raise OperationalException(
                         f"MFP order {order_id!r} reports zero filled_size without "
@@ -1116,9 +1110,7 @@ class _MfpCcxtSurface:
                         f"MFP order {order_id!r} has invalid position_size_after."
                     )
 
-                position_before_raw = raw.get(
-                    "position_size_before", raw.get("positionSizeBefore")
-                )
+                position_before_raw = raw.get("position_size_before", raw.get("positionSizeBefore"))
                 reduce_only = bool(raw.get("reduce_only", raw.get("reduceOnly", False)))
                 if position_before_raw is not None:
                     try:
@@ -1138,9 +1130,7 @@ class _MfpCcxtSurface:
                 elif reduce_only:
                     # Without a before snapshot, only a complete flatten is
                     # unambiguous for the MFP reduce-only close response.
-                    quantity_matches = math.isclose(
-                        position_after, 0.0, rel_tol=0.0, abs_tol=1e-12
-                    )
+                    quantity_matches = math.isclose(position_after, 0.0, rel_tol=0.0, abs_tol=1e-12)
                 else:
                     # Without a before snapshot, only a flat-to-position entry
                     # whose resulting net size equals this order is provable.
@@ -1197,9 +1187,7 @@ class _MfpCcxtSurface:
                 timestamp = None
 
         contract_size = float(
-            market.get("contractSize")
-            or market.get("info", {}).get("contract_size")
-            or 1
+            market.get("contractSize") or market.get("info", {}).get("contract_size") or 1
         )
         if not math.isfinite(contract_size) or contract_size <= 0:
             raise OperationalException(
@@ -1244,9 +1232,7 @@ class _MfpAsyncSurface:
         self._stream_lock = asyncio.Lock()
         self._stream: MyFundedPerpsMarketStream | None = None
         self._candle_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
-        self._candle_cache: dict[
-            tuple[str, str, str], dict[int, dict[str, Any]]
-        ] = {}
+        self._candle_cache: dict[tuple[str, str, str], dict[int, dict[str, Any]]] = {}
         self._account_stream_lock = asyncio.Lock()
         self._account_stream: MyFundedPerpsStream | None = None
         self._account_stream_task: asyncio.Task | None = None
@@ -1287,7 +1273,7 @@ class _MfpAsyncSurface:
         self._account_stream = None
         self._sync.client.close()
 
-    async def _consume_account_stream(self) -> None:
+    async def _consume_account_stream(self) -> None:  # noqa: C901
         stream = self._account_stream
         if stream is None:
             return
@@ -1308,17 +1294,15 @@ class _MfpAsyncSurface:
                     account_id = str(frame.get("account_id") or "")
                     account = frame.get("account")
                     changes = frame.get("changes")
-                    candidate = (
-                        account.get("trading_policy")
-                        if isinstance(account, dict)
-                        else None
-                    )
+                    candidate = account.get("trading_policy") if isinstance(account, dict) else None
                     if candidate is None:
                         candidate = frame.get("trading_policy")
                     if candidate is None and isinstance(changes, dict):
                         candidate = changes.get("trading_policy")
-                    if account_id and isinstance(candidate, dict) and isinstance(
-                        candidate.get("limits"), dict
+                    if (
+                        account_id
+                        and isinstance(candidate, dict)
+                        and isinstance(candidate.get("limits"), dict)
                     ):
                         policy = dict(candidate)
                         if frame.get("locked_out") is True:
@@ -1370,7 +1354,7 @@ class _MfpAsyncSurface:
                 )
         try:
             await asyncio.wait_for(self._account_stream_ready.wait(), timeout=8.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
         account_id = str(self._sync.client.account_id or "")
         return bool(
@@ -1429,7 +1413,10 @@ class _MfpAsyncSurface:
         except MyFundedPerpsMarketDataError:
             logger.warning("MFP candle subscription ended; it will be restored on the next fetch.")
         except Exception:
-            logger.warning("MFP candle subscription failed; it will be restored on the next fetch.", exc_info=True)
+            logger.warning(
+                "MFP candle subscription failed; it will be restored on the next fetch.",
+                exc_info=True,
+            )
 
     async def _ensure_candle_subscription(
         self, market: dict[str, Any], timeframe: str
@@ -1459,8 +1446,8 @@ class _MfpAsyncSurface:
 
             stream = self._stream
             await stream.connect()
-            task = self._candle_tasks.get(cache_key)
-            if task is None or task.done():
+            candle_task = self._candle_tasks.get(cache_key)
+            if candle_task is None or candle_task.done():
                 _, events = await stream.subscribe_candles(
                     market["provider"],
                     market["coin"],
@@ -1523,7 +1510,6 @@ class _MfpAsyncSurface:
         )
         return rows[-count:]
 
-
     async def create_order(
         self,
         symbol: str,
@@ -1579,8 +1565,8 @@ class _MfpAsyncSurface:
         self,
         order_id: str,
         *,
-        take_profit_price: float | None | object = ...,
-        stop_loss_price: float | None | object = ...,
+        take_profit_price: float | object | None = ...,
+        stop_loss_price: float | object | None = ...,
         replace_overlapping_exits: bool = False,
         idempotency_key: str | None = None,
     ) -> dict:
@@ -1595,7 +1581,7 @@ class _MfpAsyncSurface:
 
     async def edit_order(
         self,
-        id: str,
+        id: str,  # noqa: A002
         symbol: str,
         order_type: str,
         side: str,
@@ -1686,8 +1672,8 @@ class Mfp(Exchange):
         self,
         order_id: str,
         *,
-        take_profit_price: float | None | object = ...,
-        stop_loss_price: float | None | object = ...,
+        take_profit_price: float | object | None = ...,
+        stop_loss_price: float | object | None = ...,
         replace_overlapping_exits: bool = False,
         idempotency_key: str | None = None,
     ) -> dict:
