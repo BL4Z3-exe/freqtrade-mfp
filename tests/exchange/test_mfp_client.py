@@ -546,3 +546,150 @@ def test_mfp_api_errors_follow_ccxt_exchange_error_hierarchy():
     error = MyFundedPerpsAPIError("MFP request failed", status_code=503)
     assert isinstance(error, ccxt.ExchangeError)
     assert error.status_code == 503
+
+def test_limit_order_maps_limit_price_gtd_and_attached_exits_without_market_quote():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"id": "limit-1"}})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        client.create_order(
+            market_id="binance|BTCUSDT",
+            side="buy",
+            size=0.001,
+            expected_price=None,
+            leverage=2,
+            order_type="limit",
+            client_order_id="limit-client-1",
+            order_params={
+                "limitPrice": 49000,
+                "timeInForce": "gtd",
+                "gtdExpiresAt": 1798761600000,
+                "takeProfitPrice": 51000,
+                "stopLossPrice": 48000,
+                "replaceOverlappingExits": True,
+            },
+        )
+        assert transport.request.call_count == 1
+        method, path = transport.request.call_args.args[:2]
+        payload = transport.request.call_args.kwargs["json"]
+        assert (method, path) == ("POST", "/v1/orders")
+        assert payload == {
+            "account_id": "account-1",
+            "market_id": "binance|BTCUSDT",
+            "side": "buy",
+            "size": 0.001,
+            "leverage": 2.0,
+            "margin_mode": "cross",
+            "client_order_id": "limit-client-1",
+            "type": "limit",
+            "limit_price": 49000.0,
+            "time_in_force": "gtd",
+            "gtd_expires_at": 1798761600000,
+            "take_profit_price": 51000.0,
+            "stop_loss_price": 48000.0,
+            "replace_overlapping_exits": True,
+        }
+        client.close()
+
+
+def test_stop_limit_order_maps_trigger_and_limit_fields():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"id": "stop-limit-1"}})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        client.create_order(
+            market_id="binance|BTCUSDT",
+            side="buy",
+            size=0.001,
+            expected_price=None,
+            leverage=1,
+            order_type="stop_limit",
+            order_params={"triggerPrice": 50000, "limitPrice": 50100},
+        )
+        payload = transport.request.call_args.kwargs["json"]
+        assert payload["type"] == "stop_limit"
+        assert payload["trigger_price"] == 50000
+        assert payload["limit_price"] == 50100
+        assert "expected_price" not in payload
+        client.close()
+
+
+def test_take_profit_order_is_always_reduce_only():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response({"data": {"id": "tp-1"}})
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        client.create_order(
+            market_id="binance|BTCUSDT",
+            side="sell",
+            size=0.001,
+            expected_price=None,
+            leverage=1,
+            order_type="take_profit",
+            order_params={"triggerPrice": 51000},
+        )
+        payload = transport.request.call_args.kwargs["json"]
+        assert payload["type"] == "take_profit"
+        assert payload["trigger_price"] == 51000
+        assert payload["reduce_only"] is True
+        client.close()
+
+
+def test_conditional_order_rejects_same_trigger_and_execution_market_before_write():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        with pytest.raises(ValueError, match="must differ"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=None,
+                leverage=1,
+                order_type="conditional",
+                order_params={
+                    "triggerPrice": 50000,
+                    "triggerMarketId": "binance|BTCUSDT",
+                    "triggerDirection": "above",
+                },
+            )
+        assert transport.request.call_count == 0
+        client.close()
+
+
+def test_chase_order_rejects_attached_exits_before_write():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        with pytest.raises(ValueError, match="cannot carry attached"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=None,
+                leverage=1,
+                order_type="chase",
+                order_params={"chaseOffset": 0.25, "takeProfitPrice": 51000},
+            )
+        assert transport.request.call_count == 0
+        client.close()
