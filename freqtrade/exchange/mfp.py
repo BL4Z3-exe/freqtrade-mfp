@@ -935,6 +935,7 @@ class _MfpCcxtSurface:
                 price=changes.get("price"),
                 size=changes.get("size"),
                 idempotency_key=(params or {}).get("idempotencyKey"),
+                market_category=market.get("category"),
             )
         )
         if not isinstance(response, dict):
