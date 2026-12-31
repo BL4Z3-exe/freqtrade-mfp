@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 import copy
 
 import pytest
@@ -241,6 +242,7 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
             return None
 
     surface = object.__new__(_MfpAsyncSurface)
+    surface._sync = SimpleNamespace(client=SimpleNamespace(api_key="fp_test_example"))
     surface._stream_lock = asyncio.Lock()
     surface._stream = None
     surface.markets = {
@@ -305,7 +307,14 @@ def test_reduce_only_close_uses_the_single_net_position():
             return {"data": {"mid": 50000}}
 
         def close_position(
-            self, position_id, expected_price, size=None, idempotency_key=None, client_order_id=None
+            self,
+            position_id,
+            expected_price,
+            size=None,
+            idempotency_key=None,
+            client_order_id=None,
+            order_type="market",
+            order_params=None,
         ):
             self.closed_position_id = position_id
             self.expected_price = expected_price
