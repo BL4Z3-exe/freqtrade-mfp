@@ -983,6 +983,39 @@ class _MfpCcxtSurface:
         # size still equals initial_size. Do not infer execution from status or
         # fill_price alone: require a consistent position-size transition.
         if raw_status == "filled":
+            # When the API supplies both sides of the position transition,
+            # reconcile them even if filled_size is non-zero. Explicit order
+            # quantity and account-position evidence must never contradict.
+            position_before_evidence = raw.get(
+                "position_size_before", raw.get("positionSizeBefore")
+            )
+            position_after_evidence = raw.get(
+                "position_size_after", raw.get("positionSizeAfter")
+            )
+            if position_before_evidence is not None and position_after_evidence is not None:
+                try:
+                    before_value = float(position_before_evidence)
+                    after_value = float(position_after_evidence)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} has invalid position-size transition evidence."
+                    ) from exc
+                if (
+                    not math.isfinite(before_value)
+                    or not math.isfinite(after_value)
+                    or before_value < 0
+                    or after_value < 0
+                    or not math.isclose(
+                        abs(after_value - before_value),
+                        amount,
+                        rel_tol=1e-9,
+                        abs_tol=1e-12,
+                    )
+                ):
+                    raise OperationalException(
+                        f"MFP order {order_id!r} has position-size transition evidence "
+                        "that conflicts with its filled quantity."
+                    )
             if filled == 0:
                 if fill_price is None:
                     raise OperationalException(
