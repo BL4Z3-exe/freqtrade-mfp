@@ -33,6 +33,12 @@ on:
 permissions:
   contents: read
 
+# Serialize validation runs so commits do not share one API-key GET quota at once.
+# Live credential checks below run only on explicit workflow_dispatch.
+concurrency:
+  group: gitpro-mfp-validation-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   mfp-tests:
     name: MFP transport tests (Python 3.12)
@@ -67,20 +73,20 @@ jobs:
         run: python scripts/mfp_sandbox_position_check.py
 
       - name: Mask account identifier
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'gitpro-mfp' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'workflow_dispatch'
         env:
           MFP_LIVE_ACCOUNT_ID: ${{ secrets.MFP_LIVE_ACCOUNT_ID }}
         run: printf '::add-mask::%s\n' "$MFP_LIVE_ACCOUNT_ID"
 
       - name: Verify live API key using GET requests only
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'gitpro-mfp' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'workflow_dispatch'
         env:
           MFP_LIVE_READONLY_API_KEY: ${{ secrets.MFP_LIVE_READONLY_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ secrets.MFP_LIVE_ACCOUNT_ID }}
         run: python scripts/mfp_live_readonly_check.py
 
       - name: Verify live trading credential and preflight approved BTC test (GET only)
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gitpro-mfp') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'gitpro-mfp' && github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'workflow_dispatch'
         env:
           MFP_LIVE_TRADING_API_KEY: ${{ secrets.MFP_LIVE_TRADING_API_KEY }}
           MFP_LIVE_ACCOUNT_ID: ${{ secrets.MFP_LIVE_ACCOUNT_ID }}
