@@ -7,10 +7,12 @@ passed explicitly. Use an fp_test_ key and the sandbox host during development.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Self
@@ -29,6 +31,13 @@ _ACCOUNT_ORDER_STATE_LOCK = threading.Lock()
 _ACCOUNT_ORDER_LOCKS: dict[str, threading.RLock] = {}
 _ACCOUNT_ORDER_POLICY: dict[str, tuple[float, dict[str, Any], int]] = {}
 _ACCOUNT_LAST_ORDER_ATTEMPT: dict[str, float] = {}
+
+# MFP applies a shared GET quota to each API key across endpoints. Keep local
+# clients below the provider's 60/minute ceiling and reserve five requests for
+# external tools or another process.
+_API_GET_REQUEST_LOCK = threading.Lock()
+_API_GET_REQUESTS: dict[str, deque[float]] = {}
+_API_GET_REQUEST_LIMIT = 55
 
 
 class MyFundedPerpsAPIError(ccxt.ExchangeError):
@@ -102,6 +111,55 @@ class MyFundedPerpsClient:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def _wait_for_get_quota(self) -> None:
+        """Coordinate all GET calls made by this API key in this process."""
+        key = hashlib.sha256(
+            f"{self.base_url}:{self.api_key}".encode("utf-8")
+        ).hexdigest()
+        while True:
+            with _API_GET_REQUEST_LOCK:
+                now = time.monotonic()
+                requests = _API_GET_REQUESTS.setdefault(key, deque())
+                while requests and now - requests[0] >= 60.0:
+                    requests.popleft()
+                if len(requests) < _API_GET_REQUEST_LIMIT:
+                    requests.append(now)
+                    return
+                delay = max(0.05, 60.0 - (now - requests[0]) + 0.01)
+            time.sleep(delay)
+
+    def _send_request_with_get_backoff(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None,
+        payload: dict[str, Any] | None,
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        """Retry only rate-limited GETs; never replay any write request."""
+        is_get = method.upper() == "GET"
+        for attempt in range(3):
+            if is_get:
+                self._wait_for_get_quota()
+            response = self._client.request(
+                method, path, params=params, json=payload, headers=headers
+            )
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                if is_get and exc.response.status_code == 429 and attempt < 2:
+                    retry_after = exc.response.headers.get("Retry-After")
+                    try:
+                        delay = float(retry_after) if retry_after is not None else 10.0
+                    except (TypeError, ValueError, OverflowError):
+                        delay = 10.0
+                    time.sleep(min(max(delay, 1.0), 30.0))
+                    continue
+                raise
+            return response
+        raise RuntimeError("MFP GET retry loop exited unexpectedly.")
+
     def _request(  # noqa: C901
         self,
         method: str,
@@ -122,10 +180,13 @@ class MyFundedPerpsClient:
             headers["Idempotency-Key"] = idempotency_key
 
         try:
-            response = self._client.request(
-                method, path, params=params, json=payload, headers=headers
+            response = self._send_request_with_get_backoff(
+                method,
+                path,
+                params=params,
+                payload=payload,
+                headers=headers,
             )
-            response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             try:
                 body = exc.response.json()
