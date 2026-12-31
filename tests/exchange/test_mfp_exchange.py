@@ -1148,6 +1148,28 @@ def test_mfp_order_normalization_rejects_unknown_or_invalid_lifecycle_data(raw):
         _MfpCcxtSurface._normalize_order(raw, {"symbol": "BTC/USDT:USDT"})
 
 
+def test_mfp_order_normalization_rejects_conflicting_position_delta_with_explicit_fill():
+    import pytest
+
+    from freqtrade.exceptions import OperationalException
+
+    with pytest.raises(OperationalException, match="conflicts with its filled quantity"):
+        _MfpCcxtSurface._normalize_order(
+            {
+                "id": "order-conflicting-position-delta",
+                "side": "buy",
+                "status": "filled",
+                "initial_size": "0.001",
+                "filled_size": "0.001",
+                "size": "0",
+                "fill_price": "65000",
+                "position_size_before": "0",
+                "position_size_after": "0.0005",
+            },
+            {"symbol": "BTC/USDT:USDT"},
+        )
+
+
 def test_mfp_order_normalization_reconciles_position_delta_for_zero_filled_terminal_order():
     order = _MfpCcxtSurface._normalize_order(
         {
