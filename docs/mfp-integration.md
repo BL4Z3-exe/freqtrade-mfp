@@ -16,11 +16,12 @@ Implemented:
   methods. All mutations are disabled by default.
 - Fresh MFP execution quote before order submission; the returned midpoint is
   used as `expected_price`.
-- Account WebSocket consumer with reconnect/backoff.
+- Authenticated account WebSocket with snapshot/resync state, sequence-gap detection, resume cursor, reconnect/backoff, and REST fallback.
 - Official MFP market-data WebSocket client:
-  - `candles.history` for retained historical candles.
-  - `candles` subscription for replay/live candle events.
-  - Public connection (no API key or account credential) with compression and multiplexed requests.
+  - Bearer-authenticated connection with permessage-deflate compression.
+  - One multiplexed connection for multiple provider/symbol/interval subscriptions.
+  - Persistent live candle subscriptions merged with retained `candles.history` backfill.
+  - A process-wide 30-requests/minute history quota coordinator and maximum four concurrent history requests per connection.
   - Provider-specific market data; no silent Binance fallback.
 - OHLCV normalization, validation, closed-candle filtering, timestamp ordering,
   and same-bar update deduplication in `mfp_ohlcv.py`.
@@ -44,12 +45,23 @@ Still requires additional validation before autonomous live use:
 - Real MFP mutation outcomes (market entry, cancellation, and position close)
   have not been exercised in this audit. Mocked tests prove adapter logic, not
   live venue execution; any live mutation test requires fresh, specific approval.
-- Only market-order submission is mapped. Freqtrade limit, stop, take-profit,
-  stop-loss, and other conditional order types are intentionally rejected.
-- Attached TP/SL management, challenge-policy enforcement, and non-unit
-  contract-size order conversion remain outside the supported adapter surface.
-- Persistent live candle subscription, reconnect/backfill recovery, and rate
-  limit coordination (history currently uses one-shot stream requests).
+- Native market, limit, chase, stop-market, stop-limit, take-market, take-limit,
+  take-profit, and external conditional order payloads are mapped with
+  pre-submission field validation. Position-scoped market/limit/conditional
+  closes use the position close endpoint; attached TP/SL and trailing-stop
+  fields are mapped on supported entry orders.
+- Contract-size conversion is implemented in both directions for market
+  catalogue precision, order placement, normalized orders, positions, and
+  position closes. Lot step, min/max size, and effective leverage are checked
+  before a write.
+- Account trading-policy reads guard manual-trading blocks, opening-exposure
+  restrictions, and per-account order cooldown. MFP remains authoritative for
+  all additional challenge/risk limits; local preflight does not replace
+  server-side enforcement.
+- Persistent candle subscriptions, resume/reconnect, live-over-history
+  same-bar merging, bounded caches, and history request rate coordination are
+  implemented. CI and mocked recovery tests are still required before
+  production use.
 
 ## REST endpoint coverage audit
 
@@ -66,10 +78,10 @@ v1 reference:
 | `GET /v1/accounts/{account_id}/trading-policy` | Effective trading policy | Implemented |
 | `GET /v1/positions?account_id=...` | Open positions | Implemented; canonical schema validated |
 | `GET /v1/positions/{position_id}` | Direct position lookup | Client method implemented; not part of Freqtrade polling path |
-| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only close | Client method implemented; live lifecycle validation pending |
+| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only market, limit, or external conditional close | Mapped with stable client-order-ID recovery; live lifecycle validation pending |
 | `GET /v1/orders` | Working orders and client-order-id recovery | Implemented; working set is bounded and complete |
 | `GET /v1/orders/{order_id}` | Direct order lookup | Implemented; avoids searching a bounded recent-order page |
-| `POST /v1/orders` | Market entry | Implemented; advanced order types remain deliberately rejected |
+| `POST /v1/orders` | Entry and native limit/chase/stop/take/conditional types, attached TP/SL | Mapped with validation, policy preflight, and ambiguous-write reconciliation |
 | `DELETE /v1/orders/{order_id}` | Cancel working order | Client and adapter methods implemented |
 | `PATCH /v1/orders/{order_id}` | Modify working order | Client method only; not exposed through Freqtrade order management |
 
@@ -135,12 +147,11 @@ lookup does not return exactly one matching order, it raises
 `manual_reconciliation` and requires operator review. Close/cancel write
 outcomes still require equivalent live lifecycle validation.
 
-Not implemented by the Freqtrade adapter: advanced limit/chase/stop/take and
-conditional orders, attached TP/SL mutation, position reversal, isolated-margin
-adjustments, fills history, TWAP/VWAP/scaled orders, bulk close/cancel,
-trader lockout, price alerts, script data, chart setup/alerts/data/drawings,
-and affiliate endpoints. These are separate MFP API capabilities, not implied
-by the currently supported exchange methods.
+Not implemented by the Freqtrade adapter: position reversal, isolated-margin
+adjustments, fills-history pagination, TWAP/VWAP/scaled order workflows, bulk
+close/cancel, trader lockout management, price alerts, script data, chart
+setup/alerts/data/drawings, and affiliate endpoints. These are separate MFP
+API capabilities, not implied by the currently supported exchange methods.
 
 ## Verified MFP position contract and position mode
 
@@ -166,7 +177,13 @@ The adapter now normalizes those canonical fields only:
 - An open position for an unknown market, an invalid side, or invalid numeric
   fields raises an operational error instead of silently dropping exposure.
 
-Non-unit MFP market contract sizes are parsed for position reporting, but order submission is explicitly blocked until Freqtrade's contract-to-market-unit conversion is validated end to end. The current BTC perpetual target has contract_size=1.\n\nMFP is strictly one-way/net-position mode. Hedge mode is not supported: an
+Contract sizing is converted at the REST boundary. Freqtrade quantities remain
+in CCXT contracts; MFP requests and raw order/position responses use market
+units. The adapter multiplies before submission/close and divides when
+normalizing fills and positions. Lot step, minimum and maximum market size are
+checked before submission. This path is covered by mocked non-unit multiplier
+tests (including a 50-unit contract), but still needs full provider-specific
+live validation before enabling those instruments.MFP is strictly one-way/net-position mode. Hedge mode is not supported: an
 opposite-side fill reduces, closes, or flips the existing position; it cannot
 create a simultaneous long and short on the same market/account. The adapter
 therefore does not infer or emulate hedge positions. Both cross and isolated
@@ -209,9 +226,10 @@ timestamp variants and malformed timestamps, invalid side/size/status,
 unknown markets, duplicate market rows, and contract-size conversion. The
 audit does not submit or modify positions. It does not claim live mutation
 validation, hedge-mode support, or complete closed-position history
-reconciliation. Freqtrade's current position snapshot path uses REST polling;
-the separate account WebSocket consumer is not yet wired as a position-state
-cache, so stream snapshot/resync sequencing is not part of this adapter audit.
+reconciliation. Freqtrade's async position and working-order reads now consume
+the account-stream cache only after a complete snapshot and only while
+sequence/freshness checks pass. Stale, missing-account, or gapped data falls
+back to REST; the same strict normalizers validate both sources.
 
 ## MFP market-data source
 
@@ -224,11 +242,16 @@ For example, Binance BTC uses coin `BTCUSDT` and provider `binance`.
 Other instruments may use Bybit, Hyperliquid, Composite, Veranta, Ostium, or
 another provider selected by MFP. Never mix providers for the same pair.
 
-Historical candles use the `candles.history` request method. Live candles use
-the `candles` channel with explicit intervals and provider filters. Cache
-closed candles locally and backfill only missing ranges; MFP limits history
-requests per API key. Keep one multiplexed socket rather than opening a new
-connection for every candle request.
+Every market-data WebSocket upgrade requires a Bearer API key and
+permessage-deflate compression. Use a read-only key where possible. The
+adapter keeps one multiplexed socket and persistent `candles` subscriptions
+per requested provider/coin/interval. Live events update a bounded
+`openTime`-keyed cache; historical `candles.history` results backfill missing
+bars without overwriting newer live updates. A shared request coordinator
+enforces the documented 30-history-request/minute quota and four concurrent
+history requests per connection. After disconnect/draining, topic readers
+fail, the shared connection is replaced, subscriptions are re-established on
+the next fetch, and history backfills the gap.
 
 ## Environment
 
