@@ -721,3 +721,94 @@ def test_chase_order_rejects_attached_exits_before_write():
             )
         assert transport.request.call_count == 0
         client.close()
+
+def test_account_policy_blocks_manual_trading_before_market_quote_or_write():
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(manual_trading_blocked=True)
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-policy-blocked",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError, match="blocks manual trading"):
+            client.create_order(
+                market_id="binance|BTCUSDT",
+                side="buy",
+                size=0.001,
+                expected_price=None,
+                leverage=1,
+            )
+        assert transport.request.call_count == 1
+        assert transport.request.call_args.args[:2] == (
+            "GET",
+            "/v1/accounts/account-policy-blocked/trading-policy",
+        )
+        client.close()
+
+
+def test_account_policy_allows_reduce_only_exit_during_opening_restriction():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _policy_response(opening_exposure_restricted=True),
+            _response({"data": {"mid": 50000, "fillable": True}}),
+            _response({"data": {"id": "reduce-order-1"}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-restricted",
+            allow_order_submission=True,
+        )
+        client.create_order(
+            market_id="binance|BTCUSDT",
+            side="sell",
+            size=0.001,
+            expected_price=None,
+            leverage=1,
+            order_params={"reduceOnly": True},
+        )
+        assert transport.request.call_args_list[-1].args[:2] == ("POST", "/v1/orders")
+        assert transport.request.call_args_list[-1].kwargs["json"]["reduce_only"] is True
+        client.close()
+
+
+def test_account_order_cooldown_is_shared_and_enforced():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(cooldown_ms=250)
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-cooldown",
+            allow_order_submission=True,
+        )
+        with patch("freqtrade.exchange.mfp_client.time.sleep") as sleep_mock:
+            with client._order_submission_slot("account-cooldown", opening=True) as mark:
+                mark()
+            with client._order_submission_slot("account-cooldown", opening=True) as mark:
+                mark()
+        assert sleep_mock.call_count == 1
+        assert sleep_mock.call_args.args[0] > 0
+        assert transport.request.call_count == 1
+        client.close()
+
+
+def test_invalid_account_order_cooldown_fails_closed():
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _response(
+            {"data": {"limits": {"order_cooldown_ms": -1}}}
+        )
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-invalid-cooldown",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError, match="invalid order_cooldown_ms"):
+            with client._order_submission_slot("account-invalid-cooldown", opening=True):
+                pytest.fail("Invalid policy must not permit an order attempt.")
+        client.close()
