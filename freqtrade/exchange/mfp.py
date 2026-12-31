@@ -203,6 +203,7 @@ class _MfpCcxtSurface:
         "fetchOHLCV": True,
         "fetchBalance": True,
         "createOrder": True,
+        "editOrder": True,
         "fetchOrder": True,
         "fetchOpenOrders": True,
         "cancelOrder": True,
@@ -905,6 +906,41 @@ class _MfpCcxtSurface:
             )
         )
 
+    def edit_order(
+        self,
+        id: str,
+        symbol: str,
+        order_type: str,
+        side: str,
+        amount: float | None = None,
+        price: float | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        """Map CCXT edit_order to MFP's working-order PATCH endpoint."""
+        market = self.market(symbol)
+        if str(order_type or "").lower() == "chase":
+            raise OperationalException(
+                "MFP chase orders cannot be modified; cancel and replace the order."
+            )
+        changes: dict[str, float] = {}
+        if price is not None:
+            changes["price"] = float(price)
+        if amount is not None:
+            changes["size"] = float(amount) * float(market.get("contractSize") or 1)
+        if not changes:
+            raise OperationalException("MFP order edit requires a new price and/or amount.")
+        response = _unwrap(
+            self.client.modify_order(
+                str(id),
+                price=changes.get("price"),
+                size=changes.get("size"),
+                idempotency_key=(params or {}).get("idempotencyKey"),
+            )
+        )
+        if not isinstance(response, dict):
+            raise OperationalException("MFP order edit response is malformed.")
+        return self._normalize_order(response, market)
+
     def cancel_order(
         self, order_id: str, symbol: str | None = None, params: dict | None = None
     ) -> dict:
@@ -1554,6 +1590,27 @@ class _MfpAsyncSurface:
             stop_loss_price=stop_loss_price,
             replace_overlapping_exits=replace_overlapping_exits,
             idempotency_key=idempotency_key,
+        )
+
+    async def edit_order(
+        self,
+        id: str,
+        symbol: str,
+        order_type: str,
+        side: str,
+        amount: float | None = None,
+        price: float | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(
+            self._sync.edit_order,
+            id,
+            symbol,
+            order_type,
+            side,
+            amount,
+            price,
+            params,
         )
 
     async def cancel_order(
