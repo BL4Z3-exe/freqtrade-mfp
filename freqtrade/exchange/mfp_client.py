@@ -518,6 +518,8 @@ class MyFundedPerpsClient:
                     idempotency_key=idempotency_key or str(uuid4()),
                 )
             except MyFundedPerpsAPIError as exc:
+                if exc.status_code in {403, 409, 422}:
+                    self.invalidate_trading_policy(account_id)
                 if exc.recovery != "check_status":
                     raise
                 # The close endpoint creates an order. Recover it by the stable
