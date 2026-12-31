@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from collections.abc import AsyncIterator
 from typing import Any, Self
 
@@ -35,9 +36,12 @@ class MyFundedPerpsMarketStream:
         url: str = MARKET_STREAM_URL,
         request_timeout: float = 30.0,
     ) -> None:
-        # Public market data must never receive account credentials.
-        # Keep this ignored argument for backwards-compatible construction.
-        del api_key
+        # MFP requires a valid API key on every market-data WebSocket
+        # upgrade. A read-only key is recommended by the provider; a trading
+        # key also works. The feed is shared by live and sandbox.
+        self.api_key = api_key or os.getenv("MFP_API_KEY")
+        if not self.api_key or not self.api_key.startswith(("fp_live_", "fp_test_")):
+            raise ValueError("Set MFP_API_KEY to a valid fp_live_ or fp_test_ key.")
         if url != MARKET_STREAM_URL:
             raise ValueError("MFP market data must use the documented public stream URL.")
         self.url = url
@@ -58,6 +62,7 @@ class MyFundedPerpsMarketStream:
         try:
             self._socket = await websockets.connect(
                 self.url,
+                additional_headers={"Authorization": f"Bearer {self.api_key}"},
                 compression="deflate",
                 ping_interval=20,
                 ping_timeout=20,
