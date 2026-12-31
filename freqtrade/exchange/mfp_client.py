@@ -265,7 +265,6 @@ class MyFundedPerpsClient:
             raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
         return self._request("GET", f"/v1/accounts/{target}/trading-policy")
 
-    @contextmanager
     def invalidate_trading_policy(self, account_id: str | None = None) -> None:
         """Invalidate the advisory policy after a relevant rejection or config change."""
         target = account_id or self.account_id
@@ -302,6 +301,7 @@ class MyFundedPerpsClient:
             _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), policy, cooldown_ms)
         return response
 
+    @contextmanager
     def _order_submission_slot(
         self,
         account_id: str,
