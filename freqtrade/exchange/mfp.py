@@ -375,8 +375,16 @@ class _MfpCcxtSurface:
 
     def fetch_ticker(self, symbol: str, params: dict | None = None) -> dict:
         market = self.market(symbol)
-        raw_min = market.get("limits", {}).get("amount", {}).get("min") or 0.001
-        size = float(raw_min)
+        raw_min = market.get("limits", {}).get("amount", {}).get("min")
+        if raw_min is None:
+            info = market.get("info", {})
+            raw_step = info.get("size_step", info.get("amount_step"))
+            if raw_step is not None:
+                raw_min = float(raw_step) / float(market.get("contractSize") or 1)
+            else:
+                raw_min = 0.001
+        size_contracts = float(raw_min)
+        size = size_contracts * float(market.get("contractSize") or 1)
         quote = _unwrap(self.client.get_quote(market["id"], "buy", size))
         if not isinstance(quote, dict):
             raise OperationalException("MFP quote response is invalid.")
