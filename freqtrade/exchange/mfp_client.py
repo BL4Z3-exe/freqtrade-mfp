@@ -274,16 +274,15 @@ class MyFundedPerpsClient:
         with _ACCOUNT_ORDER_STATE_LOCK:
             _ACCOUNT_ORDER_POLICY.pop(state_key, None)
 
-    def refresh_trading_policy(self, account_id: str | None = None) -> Any:
-        """Fetch and cache policy on account selection or an explicit refresh."""
-        target = account_id or self.account_id
-        if not target:
-            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
-        response = self.get_trading_policy(target)
-        policy = response.get("data", response) if isinstance(response, dict) else response
-        if not isinstance(policy, dict) or not isinstance(policy.get("limits"), dict):
+    def cache_trading_policy(
+        self, account_id: str, policy: dict[str, Any]
+    ) -> None:
+        """Cache a policy snapshot received from REST or the account stream."""
+        if not account_id or not isinstance(policy, dict) or not isinstance(
+            policy.get("limits"), dict
+        ):
             raise MyFundedPerpsAPIError(
-                "MFP trading-policy response is incomplete; refusing order placement."
+                "MFP trading-policy snapshot is incomplete; refusing order placement."
             )
         raw_cooldown = policy["limits"].get("order_cooldown_ms", 0)
         try:
@@ -296,10 +295,20 @@ class MyFundedPerpsClient:
             raise MyFundedPerpsAPIError(
                 "MFP trading policy contains an invalid order_cooldown_ms."
             )
-        state_key = f"{self.base_url}:{target}"
+        state_key = f"{self.base_url}:{account_id}"
         with _ACCOUNT_ORDER_STATE_LOCK:
-            _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), policy, cooldown_ms)
+            _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), dict(policy), cooldown_ms)
+
+    def refresh_trading_policy(self, account_id: str | None = None) -> Any:
+        """Fetch and cache policy on account selection or an explicit refresh."""
+        target = account_id or self.account_id
+        if not target:
+            raise ValueError("Set MFP_ACCOUNT_ID or pass account_id.")
+        response = self.get_trading_policy(target)
+        policy = response.get("data", response) if isinstance(response, dict) else response
+        self.cache_trading_policy(target, policy)
         return response
+
 
     @contextmanager
     def _order_submission_slot(
