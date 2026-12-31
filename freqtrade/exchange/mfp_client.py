@@ -996,7 +996,7 @@ class MyFundedPerpsClient:
             )
         elif normalized_type in {"stop_market", "take_market", "take_profit"}:
             payload["trigger_price"] = positive_option(
-                "trigger_price", "triggerPrice", "trigger_price"
+                "trigger_price", "triggerPrice", "trigger_price", "stopPrice", "stop_price"
             )
         elif normalized_type in {"stop_limit", "take_limit"}:
             payload["trigger_price"] = positive_option(
