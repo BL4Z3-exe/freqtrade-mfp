@@ -830,7 +830,8 @@ class _MfpCcxtSurface:
             try:
                 normalized_fill_price = float(fill_price)
             except (TypeError, ValueError, OverflowError) as exc:
-                raise OperationalException(f"MFP order {order_id!r} has an invalid fill price.") from exc
+                message = f"MFP order {order_id!r} has an invalid fill price."
+                raise OperationalException(message) from exc
             if not math.isfinite(normalized_fill_price) or normalized_fill_price <= 0:
                 raise OperationalException(
                     f"MFP order {order_id!r} has an invalid fill price."
