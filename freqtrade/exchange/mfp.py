@@ -1021,6 +1021,15 @@ class _MfpCcxtSurface:
             except (TypeError, ValueError, OverflowError, OperationalException):
                 timestamp = None
 
+        contract_size = float(
+            market.get("contractSize")
+            or market.get("info", {}).get("contract_size")
+            or 1
+        )
+        if not math.isfinite(contract_size) or contract_size <= 0:
+            raise OperationalException(
+                f"MFP market {market.get('id')!r} has invalid contract size."
+            )
         return {
             "id": order_id,
             "clientOrderId": raw.get("client_order_id", raw.get("clientOrderId")),
@@ -1037,9 +1046,9 @@ class _MfpCcxtSurface:
             "side": side,
             "price": raw.get("limit_price", raw.get("price", raw.get("expected_price"))),
             "average": fill_price,
-            "amount": amount,
-            "filled": filled,
-            "remaining": remaining,
+            "amount": amount / contract_size,
+            "filled": filled / contract_size,
+            "remaining": remaining / contract_size,
             "cost": raw.get("notional", raw.get("cost", raw.get("filled_notional"))),
             "status": status,
             "fee": raw.get("fee"),
