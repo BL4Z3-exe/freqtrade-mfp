@@ -24,6 +24,7 @@ Implemented:
   - One multiplexed connection for multiple provider/symbol/interval subscriptions.
   - Persistent live candle subscriptions merged with retained `candles.history` backfill.
   - A process-wide 30-requests/minute history quota coordinator and maximum four concurrent history requests per connection.
+- A per-API-key REST GET coordinator capped below MFP's 60/minute limit (55/minute locally), with bounded `Retry-After` backoff for 429 GET responses only. Writes are never replayed after rate limits or ambiguous transport errors.
   - Provider-specific market data; no silent Binance fallback.
 - OHLCV normalization, validation, closed-candle filtering, timestamp ordering,
   and same-bar update deduplication in `mfp_ohlcv.py`.
