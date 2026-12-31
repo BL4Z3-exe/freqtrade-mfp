@@ -1196,3 +1196,97 @@ def test_stop_market_order_accepts_freqtrade_stop_price_and_reduce_only():
         assert post_call.kwargs["json"]["reduce_only"] is True
         assert "expected_price" not in post_call.kwargs["json"]
         client.close()
+
+
+def test_modify_working_order_reconciles_order_and_policy_before_patch():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _response(
+                {
+                    "data": {
+                        "id": "working-limit-1",
+                        "status": "working",
+                        "type": "limit",
+                        "market_id": "binance|BTCUSDT",
+                        "reduce_only": False,
+                    }
+                }
+            ),
+            _policy_response(),
+            _response(
+                {
+                    "data": {
+                        "id": "working-limit-1",
+                        "status": "working",
+                        "type": "limit",
+                        "market_id": "binance|BTCUSDT",
+                        "reduce_only": False,
+                        "limit_price": "49100",
+                        "initial_size": "0.002",
+                        "filled_size": "0",
+                        "size": "0.002",
+                    }
+                }
+            ),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-modify",
+            allow_order_submission=True,
+        )
+        result = client.modify_order(
+            "working-limit-1",
+            price=49100,
+            size=0.002,
+            idempotency_key="modify-1",
+        )
+        assert result["data"]["id"] == "working-limit-1"
+        order_read, policy_read, patch_call = transport.request.call_args_list
+        assert order_read.args[:2] == ("GET", "/v1/orders/working-limit-1")
+        assert policy_read.args[:2] == (
+            "GET",
+            "/v1/accounts/account-modify/trading-policy",
+        )
+        assert patch_call.args[:2] == ("PATCH", "/v1/orders/working-limit-1")
+        assert patch_call.kwargs["json"] == {"price": 49100.0, "size": 0.002}
+        assert patch_call.kwargs["headers"] == {"Idempotency-Key": "modify-1"}
+        client.close()
+
+
+def test_modify_order_rejects_chase_and_terminal_order_before_patch():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-modify-reject",
+            allow_order_submission=True,
+        )
+        transport.request.return_value = _response(
+            {
+                "data": {
+                    "id": "chase-1",
+                    "status": "working",
+                    "type": "chase",
+                    "market_id": "binance|BTCUSDT",
+                    "reduce_only": False,
+                }
+            }
+        )
+        with pytest.raises(ValueError, match="chase orders cannot be modified"):
+            client.modify_order("chase-1", price=49000)
+        transport.request.return_value = _response(
+            {
+                "data": {
+                    "id": "filled-1",
+                    "status": "filled",
+                    "type": "limit",
+                    "market_id": "binance|BTCUSDT",
+                    "reduce_only": False,
+                }
+            }
+        )
+        with pytest.raises(Exception, match="not in a modifiable working state"):
+            client.modify_order("filled-1", price=49000)
+        assert transport.request.call_count == 2
+        client.close()
