@@ -1183,6 +1183,10 @@ class _MfpCcxtSurface:
             ).lower(),
             "side": side,
             "price": raw.get("limit_price", raw.get("price", raw.get("expected_price"))),
+            "stopPrice": raw.get(
+                "trigger_price",
+                raw.get("triggerPrice", raw.get("stop_price", raw.get("stopPrice"))),
+            ),
             "average": fill_price,
             "amount": amount / contract_size,
             "filled": filled / contract_size,
@@ -1563,6 +1567,23 @@ class _MfpAsyncSurface:
 
 class Mfp(Exchange):
     """MyFundedPerps exchange implementation for Freqtrade."""
+
+    _ft_has_futures = {
+        "stoploss_on_exchange": True,
+        "stop_price_param": "stopPrice",
+        "stop_price_prop": "stopPrice",
+        "stoploss_order_types": {"market": "stop_market"},
+        "stoploss_blocks_assets": True,
+    }
+
+    def _get_stop_order_type(self, user_order_type: str) -> tuple[str, str]:
+        if str(user_order_type).lower() != "market":
+            raise OperationalException(
+                "MFP stoploss-on-exchange supports stop-market protection only. "
+                "Use stoploss='market'; reduce-only stop-limit protection must be "
+                "managed through MFP's position exit-order batch endpoint."
+            )
+        return "stop_market", "market"
 
     # MFP supports one-way/net positions with either cross or isolated margin.
     # It does not support hedge mode (simultaneous long and short per market).
