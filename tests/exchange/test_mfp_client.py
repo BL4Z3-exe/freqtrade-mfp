@@ -864,3 +864,131 @@ def test_malformed_order_inputs_are_rejected_before_any_api_request(kwargs, matc
             client.create_order(**params)
         assert transport.request.call_count == 0
         client.close()
+
+
+def test_copy_follower_lock_blocks_manual_entries_and_exits():
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(copy_follower_locked=True)
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-copy-follower-locked",
+            allow_order_submission=True,
+        )
+        for opening in (True, False):
+            with pytest.raises(MyFundedPerpsAPIError, match="follower lock"):
+                with client._order_submission_slot(
+                    "account-copy-follower-locked", opening=opening
+                ):
+                    pytest.fail("A locked copy follower must not accept manual orders.")
+        assert transport.request.call_count == 1
+        client.close()
+
+
+def test_reduce_only_restriction_blocks_new_exposure_but_allows_exit():
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(
+            restriction={"reason": "daily loss restriction", "flagged_at": 1000}
+        )
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-reduce-only",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError, match="restricts opening"):
+            with client._order_submission_slot("account-reduce-only", opening=True):
+                pytest.fail("A reduce-only account must not add exposure.")
+        with client._order_submission_slot("account-reduce-only", opening=False):
+            pass
+        assert transport.request.call_count == 1
+        client.close()
+
+
+def test_copy_scope_block_prevents_lead_opening_until_key_scope_is_complete():
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(copy_scope_blocked=True)
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-copy-scope",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError, match="full account scope"):
+            with client._order_submission_slot("account-copy-scope", opening=True):
+                pytest.fail("Incomplete copy-group credential scope must block new exposure.")
+        with client._order_submission_slot("account-copy-scope", opening=False):
+            pass
+        assert transport.request.call_count == 1
+        client.close()
+
+
+@pytest.mark.parametrize(
+    "halt,category,allowed",
+    [
+        ({"platform": True, "categories": []}, "crypto", False),
+        ({"platform": False, "categories": ["crypto"]}, "crypto", False),
+        ({"platform": False, "categories": ["crypto"]}, "futures", True),
+    ],
+)
+def test_trading_halt_policy_checks_platform_and_market_category(halt, category, allowed):
+    from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(trading_halt=halt)
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id=f"account-halt-{category}-{allowed}",
+            allow_order_submission=True,
+        )
+        if allowed:
+            with client._order_submission_slot(
+                f"account-halt-{category}-{allowed}",
+                opening=True,
+                market_id="binance|BTCUSDT",
+                market_category=category,
+            ):
+                pass
+        else:
+            with pytest.raises(MyFundedPerpsAPIError, match="trading halt"):
+                with client._order_submission_slot(
+                    f"account-halt-{category}-{allowed}",
+                    opening=True,
+                    market_id="binance|BTCUSDT",
+                    market_category=category,
+                ):
+                    pytest.fail("A halted market must not accept new exposure.")
+        client.close()
+
+
+def test_policy_cache_is_event_refreshed_not_timer_polled(monkeypatch):
+    from freqtrade.exchange import mfp_client as module
+
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = _policy_response(cooldown_ms=0)
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-event-policy",
+            allow_order_submission=True,
+        )
+        clock = [100.0]
+        monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+        with client._order_submission_slot("account-event-policy", opening=True):
+            pass
+        clock[0] += 86_400
+        with client._order_submission_slot("account-event-policy", opening=True):
+            pass
+        assert transport.request.call_count == 1
+        client.invalidate_trading_policy("account-event-policy")
+        with client._order_submission_slot("account-event-policy", opening=True):
+            pass
+        assert transport.request.call_count == 2
+        client.close()
