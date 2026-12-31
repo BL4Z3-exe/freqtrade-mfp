@@ -310,8 +310,12 @@ MFP Quickstart and are covered by mocked contract tests:
 The full OpenAPI 3.1 file is linked from the official API Reference. This
 repository does not yet vendor that specification, and the adapter's complete
 position/order response parsing is **not** certified against every response
-variant. Mocked tests verify request shape and failure handling; live read-only checks
-verify account and position reads. Neither proves live order execution.
+variant. Mocked tests verify request shape and failure handling. The latest authenticated
+live read-only workflow passed: account discovery and position retrieval succeeded, and
+the account returned zero open positions at the time of the check. The trade-enabled
+credential preflight also passed using GET-only requests, including BTCUSDT market and
+trading-policy reads. Both checks reported `write_requests_sent: 0`. These checks do not
+prove live order execution or reconciliation against a non-empty live position.
 
 ## API contract references
 
@@ -351,7 +355,7 @@ secret `MFP_LIVE_READONLY_API_KEY`. The branch workflow runs
 dispatches. The verifier accepts only `fp_live_` keys and calls only
 `GET /v1/accounts` and `GET /v1/positions`; it never submits, edits, or
 cancels orders. It discovers all accounts visible to the key unless
-`MFP_LIVE_ACCOUNT_ID` is configured as a repository variable. Do not use a
+`MFP_LIVE_ACCOUNT_ID` is configured as a repository Actions secret. Do not use a
 trading-enabled key for this check; use a dedicated read-only key.
 
 
