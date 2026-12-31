@@ -1,6 +1,6 @@
 import asyncio
-from types import SimpleNamespace
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -244,9 +244,7 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
                 }
             ]
 
-        async def subscribe_candles(
-            self, provider, symbol, intervals, *, history_limit=0
-        ):
+        async def subscribe_candles(self, provider, symbol, intervals, *, history_limit=0):
             self.subscribe_count += 1
 
             async def events():
@@ -317,6 +315,8 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     assert FakeStream.instances[0].subscribe_count == 1
     assert third[-1][4] == 102
     assert third[-1][5] == 3
+
+
 def test_mfp_non_unit_contract_size_converts_contracts_to_market_units():
     class FakeClient:
         allow_order_submission = True
@@ -347,9 +347,7 @@ def test_mfp_non_unit_contract_size_converts_contracts_to_market_units():
         "limits": {"leverage": {"max": 10}},
     }
     surface.market = lambda symbol: market
-    result = surface.create_order(
-        "ES/USD:USD", "limit", "buy", 2, 6025.25, params={}
-    )
+    result = surface.create_order("ES/USD:USD", "limit", "buy", 2, 6025.25, params={})
     assert surface.client.captured["size"] == 100
     assert surface.client.captured["market_id"] == "cme|ES"
     assert result["amount"] == 2
@@ -401,9 +399,7 @@ def test_mfp_non_unit_contract_size_converts_reduce_only_close_to_market_units()
             "info": {"size": "150"},
         }
     ]
-    result = surface.create_order(
-        "ES/USD:USD", "market", "sell", 2, params={"reduceOnly": True}
-    )
+    result = surface.create_order("ES/USD:USD", "market", "sell", 2, params={"reduceOnly": True})
     assert surface.client.quoted_size == 100
     assert surface.client.closed_size == 100
     assert result["amount"] == 2
@@ -1373,6 +1369,7 @@ def test_mfp_fetch_positions_rejects_unknown_status_instead_of_dropping_row():
     with pytest.raises(OperationalException, match="unsupported or missing status"):
         surface.fetch_positions()
 
+
 def test_mfp_live_order_quantity_evidence_accepts_exact_entry_snapshot():
     from scripts.mfp_live_order_lifecycle_test import _order_quantity_evidence
 
@@ -1441,6 +1438,7 @@ def test_mfp_live_order_quantity_evidence_rejects_unproven_or_partial_fill(order
     from scripts.mfp_live_order_lifecycle_test import _order_quantity_evidence
 
     assert not _order_quantity_evidence(order, 0.001, 0.001)
+
 
 def test_adapter_routes_native_limit_order_fields_without_market_fallback():
     class FakeClient:
@@ -1598,6 +1596,7 @@ def test_async_surface_falls_back_to_rest_when_account_stream_is_stale():
     positions, orders = asyncio.run(run())
     assert positions == [{"id": "rest-position"}]
     assert orders == [{"id": "rest-order"}]
+
 
 def test_mfp_non_unit_contract_size_quotes_use_native_market_units():
     class FakeClient:
