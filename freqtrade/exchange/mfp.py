@@ -838,8 +838,6 @@ class _MfpCcxtSurface:
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
-                from datetime import datetime
-
                 timestamp = _position_timestamp_ms(raw["created_at"])
             except (TypeError, ValueError, OverflowError, OperationalException):
                 timestamp = None
