@@ -212,7 +212,8 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     class FakeStream:
         instances = []
 
-        def __init__(self):
+        def __init__(self, api_key=None):
+            self.api_key = api_key
             self.connect_count = 0
             self.history_count = 0
             self.instances.append(self)
