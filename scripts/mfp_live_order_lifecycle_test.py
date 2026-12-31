@@ -221,7 +221,7 @@ def _submit_and_confirm(
     report["entry_order_quantity_verified"] = _order_quantity_evidence(final_order, SIZE, SIZE)
 
 
-def _close_and_verify(  # noqa: C901
+def _close_and_verify(  # noqa: C901  # noqa: C901
     client: MyFundedPerpsClient,
     account_id: str,
     close_order_id: str,
