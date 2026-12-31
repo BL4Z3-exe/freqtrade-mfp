@@ -14,8 +14,8 @@ import os
 import secrets
 import time
 from collections.abc import AsyncIterator
-from urllib.parse import urlencode
 from typing import Any
+from urllib.parse import urlencode
 
 import websockets
 from websockets.exceptions import ConnectionClosed, WebSocketException
