@@ -544,4 +544,3 @@ def test_mfp_api_errors_follow_ccxt_exchange_error_hierarchy():
     error = MyFundedPerpsAPIError("MFP request failed", status_code=503)
     assert isinstance(error, ccxt.ExchangeError)
     assert error.status_code == 503
-
