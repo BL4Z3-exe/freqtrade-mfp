@@ -11,7 +11,7 @@ import asyncio
 import logging
 import math
 import os
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from freqtrade.exceptions import OperationalException
