@@ -590,6 +590,7 @@ class _MfpCcxtSurface:
                 account_id=account_id,
                 client_order_id=params.get("clientOrderId"),
                 idempotency_key=params.get("idempotencyKey"),
+                order_params=params,
             )
         )
 
@@ -617,9 +618,22 @@ class _MfpCcxtSurface:
                 "non-unit contract sizing is not enabled until Freqtrade order "
                 "amount conversion is validated end to end."
             )
-        if order_type.lower() != "market":
+        supported_order_types = {
+            "market",
+            "limit",
+            "chase",
+            "stop_market",
+            "stop_limit",
+            "take_market",
+            "take_limit",
+            "take_profit",
+            "conditional",
+        }
+        normalized_order_type = str(order_type).lower()
+        if normalized_order_type not in supported_order_types:
             raise OperationalException(
-                f"MFP adapter currently supports market orders only; {order_type!r} is not mapped."
+                f"Unsupported MFP order type {order_type!r}; expected one of "
+                f"{', '.join(sorted(supported_order_types))}."
             )
         account_id = self.client.account_id
         if not account_id:
@@ -632,13 +646,12 @@ class _MfpCcxtSurface:
             raise OperationalException(f"MFP has disabled trading for {symbol}.")
         if side.lower() not in {"buy", "sell"}:
             raise OperationalException(f"Unsupported MFP order side: {side!r}.")
-        response = (
-            self._create_reduce_only_order(symbol, side, amount, params, market)
-            if params.get("reduceOnly")
-            else self._create_open_order(
-                order_type, side, amount, price, params, market, account_id
+        if params.get("reduceOnly") and normalized_order_type == "market":
+            response = self._create_reduce_only_order(symbol, side, amount, params, market)
+        else:
+            response = self._create_open_order(
+                normalized_order_type, side, amount, price, params, market, account_id
             )
-        )
         if not isinstance(response, dict):
             raise OperationalException("MFP create-order response is invalid.")
         return self._normalize_order(response, market)
