@@ -310,7 +310,18 @@ def test_reduce_only_close_uses_the_single_net_position():
             self.closed_position_id = position_id
             self.expected_price = expected_price
             self.closed_size = size
-            return {"id": "close-1", "status": "filled", "size": size, "side": "sell"}
+            return {
+                "id": "close-1",
+                "status": "filled",
+                "size": size,
+                "initial_size": size,
+                "filled_size": 0,
+                "fill_price": expected_price,
+                "position_size_before": size,
+                "position_size_after": 0,
+                "side": "sell",
+                "reduce_only": True,
+            }
 
     surface = object.__new__(_MfpCcxtSurface)
     surface.client = FakeClient()
