@@ -36,6 +36,8 @@ def reset_account_order_policy_state():
         mfp_client_module._ACCOUNT_ORDER_LOCKS.clear()
         mfp_client_module._ACCOUNT_ORDER_POLICY.clear()
         mfp_client_module._ACCOUNT_LAST_ORDER_ATTEMPT.clear()
+    with mfp_client_module._API_GET_REQUEST_LOCK:
+        mfp_client_module._API_GET_REQUESTS.clear()
 
 
 def test_test_key_selects_sandbox_host():
@@ -1368,3 +1370,109 @@ def test_percent_trailing_stop_rejects_out_of_range_or_overprecision(trail):
             )
         assert transport.request.call_count == 0
         client.close()
+
+
+def test_get_request_retries_429_after_retry_after_header(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        "freqtrade.exchange.mfp_client.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+    throttled = httpx.Response(
+        429,
+        json={"error": {"code": "rate_limited", "message": "slow down"}},
+        headers={"Retry-After": "10"},
+        request=httpx.Request("GET", "https://example.invalid/v1"),
+    )
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            throttled,
+            _response({"data": {"status": "ok"}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-get-backoff",
+        )
+        result = client.get_api_info()
+        assert result == {"data": {"status": "ok"}}
+        assert transport.request.call_count == 2
+        assert sleeps == [10.0]
+        client.close()
+
+
+def test_mutating_request_is_never_retried_after_429(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        "freqtrade.exchange.mfp_client.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+    throttled = httpx.Response(
+        429,
+        json={"error": {"code": "rate_limited", "message": "slow down"}},
+        headers={"Retry-After": "10"},
+        request=httpx.Request("POST", "https://example.invalid/v1/orders"),
+    )
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.return_value = throttled
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-no-write-retry",
+            allow_order_submission=True,
+        )
+        with pytest.raises(MyFundedPerpsAPIError) as error:
+            client._request("POST", "/v1/orders", payload={"market_id": "binance|BTCUSDT"})
+        assert error.value.status_code == 429
+        assert transport.request.call_count == 1
+        assert sleeps == []
+        client.close()
+
+
+def test_get_quota_is_shared_across_client_instances(monkeypatch):
+    import time as time_module
+
+    clock = [100.0]
+    sleeps = []
+
+    def fake_monotonic():
+        return clock[0]
+
+    def fake_sleep(delay):
+        sleeps.append(delay)
+        clock[0] += delay
+
+    monkeypatch.setattr(mfp_client_module.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(mfp_client_module.time, "sleep", fake_sleep)
+    key = "quota-key"
+    with mfp_client_module._API_GET_REQUEST_LOCK:
+        mfp_client_module._API_GET_REQUESTS[key] = __import__("collections").deque(
+            [clock[0] - 1.0] * mfp_client_module._API_GET_REQUEST_LIMIT
+        )
+
+    client_one = object.__new__(MyFundedPerpsClient)
+    client_one.base_url = "https://sandbox.myfundedperpetuals.com"
+    client_one.api_key = "fp_test_quota"
+    client_two = object.__new__(MyFundedPerpsClient)
+    client_two.base_url = client_one.base_url
+    client_two.api_key = client_one.api_key
+    # Seed the exact per-key hash used by both instances at the limit.
+    import hashlib
+
+    state_key = hashlib.sha256(
+        f"{client_one.base_url}:{client_one.api_key}".encode("utf-8")
+    ).hexdigest()
+    with mfp_client_module._API_GET_REQUEST_LOCK:
+        mfp_client_module._API_GET_REQUESTS.clear()
+        from collections import deque
+
+        mfp_client_module._API_GET_REQUESTS[state_key] = deque(
+            [clock[0] - 1.0] * mfp_client_module._API_GET_REQUEST_LIMIT
+        )
+    client_one._wait_for_get_quota()
+    client_two._wait_for_get_quota()
+    assert len(sleeps) == 2
+    with mfp_client_module._API_GET_REQUEST_LOCK:
+        assert len(mfp_client_module._API_GET_REQUESTS[state_key]) == (
+            mfp_client_module._API_GET_REQUEST_LIMIT
+        )
