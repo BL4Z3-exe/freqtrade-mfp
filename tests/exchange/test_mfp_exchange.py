@@ -1680,3 +1680,60 @@ def test_mfp_stoploss_capability_advertises_market_only_protection():
     assert exchange._get_stop_order_type("market") == ("stop_market", "market")
     with pytest.raises(Exception, match="stop-market protection only"):
         exchange._get_stop_order_type("limit")
+
+
+def test_mfp_adapter_maps_ccxt_edit_order_amount_to_market_units():
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "account-edit"
+        captured = None
+
+        def modify_order(self, order_id, **kwargs):
+            self.captured = (order_id, kwargs)
+            return {
+                "id": order_id,
+                "status": "working",
+                "type": "limit",
+                "side": "buy",
+                "market_id": "cme|ES",
+                "initial_size": "100",
+                "filled_size": "0",
+                "size": "100",
+                "limit_price": "6050.0",
+            }
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "cme|ES",
+        "symbol": "ES/USD:USD",
+        "contractSize": 50,
+        "info": {"contract_size": 50},
+    }
+    surface.market = lambda symbol: market
+    edited = surface.edit_order(
+        "working-es-1",
+        "ES/USD:USD",
+        "limit",
+        "buy",
+        amount=2,
+        price=6050,
+    )
+    assert surface.client.captured == (
+        "working-es-1",
+        {"price": 6050.0, "size": 100.0, "idempotency_key": None},
+    )
+    assert edited["amount"] == 2
+    assert edited["remaining"] == 2
+    assert edited["price"] == "6050.0"
+    assert edited["status"] == "open"
+
+
+def test_mfp_adapter_exposes_edit_order_capability_and_rejects_chase():
+    from freqtrade.exchange.mfp import Mfp
+
+    assert Mfp.has["editOrder"] is True
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.market = lambda symbol: {"id": "binance|BTCUSDT", "contractSize": 1}
+    with pytest.raises(OperationalException, match="chase orders cannot be modified"):
+        surface.edit_order("chase-1", "BTC/USDT:USDT", "chase", "buy", price=50000)
