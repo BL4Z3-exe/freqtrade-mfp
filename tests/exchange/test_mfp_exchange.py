@@ -442,9 +442,7 @@ def test_mfp_position_normalization_uses_canonical_rest_schema():
         ("1798538400000", 1798538400000),
     ],
 )
-def test_mfp_position_timestamp_is_normalized_to_ccxt_milliseconds(
-    opened_at, expected_timestamp
-):
+def test_mfp_position_timestamp_is_normalized_to_ccxt_milliseconds(opened_at, expected_timestamp):
     surface = _position_surface(
         {
             "id": "position-timestamp",
@@ -615,9 +613,7 @@ def test_mfp_symbol_filter_returns_only_the_requested_market():
             "status": "open",
         }
     )
-    assert [p["symbol"] for p in surface.fetch_positions(["BTC/USDT:USDT"])] == [
-        "BTC/USDT:USDT"
-    ]
+    assert [p["symbol"] for p in surface.fetch_positions(["BTC/USDT:USDT"])] == ["BTC/USDT:USDT"]
     assert surface.fetch_positions(["ETH/USDT:USDT"]) == []
 
 
@@ -1158,4 +1154,3 @@ def test_mfp_fetch_positions_rejects_unknown_status_instead_of_dropping_row():
     )
     with pytest.raises(OperationalException, match="unsupported or missing status"):
         surface.fetch_positions()
-
