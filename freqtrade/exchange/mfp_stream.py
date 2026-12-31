@@ -13,6 +13,7 @@ import logging
 import os
 import secrets
 import time
+from urllib.parse import urlencode
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -308,22 +309,40 @@ class MyFundedPerpsStream:
         self.reconnect = reconnect
         self.max_backoff = max_backoff
         self._closed = False
+        self._socket: Any = None
+        self.stream_id: str | None = None
+        self.last_seq = 0
+        self.last_time: int | None = None
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
-        """Yield decoded non-heartbeat frames, reconnecting with exponential backoff."""
+        """Yield decoded frames, resuming by sequence after transient disconnects."""
         attempt = 0
         while not self._closed:
+            url = self.url
+            if self.stream_id and self.last_seq and self.last_time is not None:
+                url = f"{url}?{urlencode({
+                    'resume': self.stream_id,
+                    'last_seq': self.last_seq,
+                    'since': self.last_time,
+                })}"
             try:
                 async with websockets.connect(
-                    self.url,
+                    url,
                     additional_headers={"Authorization": f"Bearer {self.api_key}"},
                     ping_interval=20,
                     ping_timeout=20,
                     close_timeout=5,
                     max_queue=256,
                 ) as socket:
+                    self._socket = socket
                     attempt = 0
-                    async for raw in socket:
+                    while not self._closed:
+                        try:
+                            raw = await asyncio.wait_for(socket.recv(), timeout=45)
+                        except asyncio.TimeoutError as exc:
+                            raise WebSocketException(
+                                "MFP account stream was silent for 45 seconds."
+                            ) from exc
                         try:
                             frame = json.loads(raw)
                         except (TypeError, json.JSONDecodeError):
@@ -331,16 +350,58 @@ class MyFundedPerpsStream:
                             continue
                         if not isinstance(frame, dict):
                             continue
-                        if frame.get("type") == "heartbeat":
-                            continue
+
+                        if frame.get("type") == "hello":
+                            new_stream_id = frame.get("stream_id")
+                            if isinstance(new_stream_id, str) and new_stream_id:
+                                self.stream_id = new_stream_id
+                            if frame.get("resumed") is not True:
+                                self.last_seq = 0
+                                self.last_time = None
+
+                        sequence = frame.get("seq")
+                        if sequence is not None:
+                            try:
+                                self.last_seq = int(sequence)
+                            except (TypeError, ValueError, OverflowError):
+                                self.last_seq = 0
+                            frame_time = frame.get("time")
+                            if frame_time is not None:
+                                try:
+                                    self.last_time = int(frame_time)
+                                except (TypeError, ValueError, OverflowError):
+                                    self.last_time = None
+
                         yield frame
+                        if (
+                            frame.get("type") == "reconnect"
+                            or frame.get("upstream_connected") is False
+                        ):
+                            break
+                    self._socket = None
                 if not self.reconnect:
                     return
-                # A clean server-side close must not create a tight reconnect loop.
                 delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
                 attempt += 1
                 await asyncio.sleep(delay)
-            except (ConnectionClosed, WebSocketException, OSError) as exc:
+            except ConnectionClosed as exc:
+                self._socket = None
+                if not self.reconnect or self._closed or getattr(exc, "code", None) == 4001:
+                    raise
+                if getattr(exc, "code", None) == 4008:
+                    # Queue overflow: resume is unsafe because the local reader
+                    # may have dropped frames. Force a complete fresh snapshot.
+                    self.stream_id = None
+                    self.last_seq = 0
+                    self.last_time = None
+                delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
+                attempt += 1
+                logger.warning(
+                    "MFP account stream closed (%s); retrying in %.1fs", exc, delay
+                )
+                await asyncio.sleep(delay)
+            except (WebSocketException, OSError) as exc:
+                self._socket = None
                 if not self.reconnect or self._closed:
                     raise
                 delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
@@ -349,6 +410,15 @@ class MyFundedPerpsStream:
                     "MFP account stream disconnected (%s); retrying in %.1fs", exc, delay
                 )
                 await asyncio.sleep(delay)
+
+    async def reconnect_fresh(self) -> None:
+        """Drop resume metadata and reconnect using a complete snapshot."""
+        self.stream_id = None
+        self.last_seq = 0
+        self.last_time = None
+        socket = self._socket
+        if socket is not None:
+            await socket.close()
 
     def close(self) -> None:
         """Stop reconnecting after the current connection closes."""
