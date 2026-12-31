@@ -558,7 +558,9 @@ class MyFundedPerpsClient:
                 tif = str(tif).lower()
                 if tif not in {"gtc", "ioc", "fok", "gtd"}:
                     raise ValueError("time_in_force must be gtc, ioc, fok, or gtd.")
-                payload["time_in_force"] = tif
+                # Omit GTC; MFP represents it by the absence of time_in_force.
+                if tif != "gtc":
+                    payload["time_in_force"] = tif
             gtd = options.get("gtdExpiresAt", options.get("gtd_expires_at"))
             if payload.get("time_in_force") == "gtd":
                 try:
@@ -1099,7 +1101,8 @@ class MyFundedPerpsClient:
                 tif = str(tif).lower()
                 if tif not in {"gtc", "ioc", "fok", "gtd"}:
                     raise ValueError("time_in_force must be gtc, ioc, fok, or gtd.")
-                payload["time_in_force"] = tif
+                if tif != "gtc":
+                    payload["time_in_force"] = tif
             gtd = option("gtdExpiresAt", "gtd_expires_at")
             if payload.get("time_in_force") == "gtd":
                 if isinstance(gtd, bool):
@@ -1171,6 +1174,15 @@ class MyFundedPerpsClient:
                 raise ValueError("stop_loss_trail value must be finite and positive.") from exc
             if not math.isfinite(trail_value) or trail_value <= 0:
                 raise ValueError("stop_loss_trail value must be finite and positive.")
+            if stop_loss_trail["unit"] == "percent" and (
+                trail_value > 20
+                or trail_value < 0.1
+                or not math.isclose(trail_value * 100, round(trail_value * 100), abs_tol=1e-8)
+            ):
+                raise ValueError(
+                    "Percent trailing-stop distance must be between 0.10 and 20 "
+                    "with at most two decimal places."
+                )
             payload["stop_loss_trail"] = {
                 "unit": stop_loss_trail["unit"], "value": trail_value
             }
@@ -1180,6 +1192,14 @@ class MyFundedPerpsClient:
             payload["replace_overlapping_exits"] = replace_exits
 
         reduce_only = option("reduceOnly", "reduce_only")
+        if (
+            reduce_only is True
+            and normalized_type in {"stop_limit", "take_limit"}
+        ):
+            raise ValueError(
+                f"Reduce-only {normalized_type} orders must use "
+                "set_position_exit_orders with execution_type='limit'."
+            )
         if normalized_type == "take_profit":
             if reduce_only is not None and not isinstance(reduce_only, bool):
                 raise ValueError("reduce_only must be boolean.")
