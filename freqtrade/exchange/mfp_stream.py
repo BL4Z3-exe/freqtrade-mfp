@@ -186,6 +186,9 @@ class MyFundedPerpsAccountState:
             self.accounts[account_id] = account
             self.orders[account_id] = orders
             self.positions[account_id] = positions
+            # A valid snapshot is the recovery boundary. Keep ready=False until
+            # snapshot_end, but allow that end marker to activate the cache.
+            self.stale = False
             latest_fill = frame.get("latest_fill")
             self.latest_fills[account_id] = latest_fill if isinstance(latest_fill, dict) else None
             self.snapshot_accounts.add(account_id)
