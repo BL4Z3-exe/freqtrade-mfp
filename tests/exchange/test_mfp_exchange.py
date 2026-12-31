@@ -984,7 +984,7 @@ def test_mfp_cancel_order_rejects_non_object_acknowledgement():
 
     surface = object.__new__(_MfpCcxtSurface)
     surface.client = type("Client", (), {"cancel_order": lambda self, order_id: None})()
-    with pytest.raises(OperationalException, match="response.*invalid"):
+    with pytest.raises(OperationalException, match=r"response.*invalid"):
         surface.cancel_order("order-1")
 
 
