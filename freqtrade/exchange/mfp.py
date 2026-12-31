@@ -17,7 +17,10 @@ from typing import Any
 from freqtrade.exceptions import OperationalException
 from freqtrade.exchange.exchange import Exchange
 from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError, MyFundedPerpsClient
-from freqtrade.exchange.mfp_market_stream import MyFundedPerpsMarketStream
+from freqtrade.exchange.mfp_market_stream import (
+    MyFundedPerpsMarketDataError,
+    MyFundedPerpsMarketStream,
+)
 from freqtrade.exchange.mfp_ohlcv import candle_events_to_ohlcv
 from freqtrade.exchange.mfp_stream import MyFundedPerpsAccountState, MyFundedPerpsStream
 
@@ -1093,6 +1096,10 @@ class _MfpAsyncSurface:
         self._sync = _MfpCcxtSurface(config, async_mode=True)
         self._stream_lock = asyncio.Lock()
         self._stream: MyFundedPerpsMarketStream | None = None
+        self._candle_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
+        self._candle_cache: dict[
+            tuple[str, str, str], dict[int, dict[str, Any]]
+        ] = {}
         self._account_stream_lock = asyncio.Lock()
         self._account_stream: MyFundedPerpsStream | None = None
         self._account_stream_task: asyncio.Task | None = None
@@ -1109,6 +1116,15 @@ class _MfpAsyncSurface:
         return getattr(sync_surface, name)
 
     async def close(self) -> None:
+        for task in list(getattr(self, "_candle_tasks", {}).values()):
+            task.cancel()
+        for task in list(getattr(self, "_candle_tasks", {}).values()):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._candle_tasks.clear()
+        self._candle_cache.clear()
         if self._stream is not None:
             await self._stream.close()
             self._stream = None
@@ -1199,6 +1215,56 @@ class _MfpAsyncSurface:
             return await asyncio.to_thread(self._sync.normalize_positions, rows, symbols)
         return await asyncio.to_thread(self._sync.fetch_positions, symbols, params)
 
+    async def _consume_candle_subscription(
+        self,
+        cache_key: tuple[str, str, str],
+        events: Any,
+    ) -> None:
+        """Maintain a bounded last-event-wins cache for one candle topic."""
+        try:
+            async for event in events:
+                if not isinstance(event, dict) or event.get("type") != "candle":
+                    continue
+                open_time = event.get("openTime")
+                if isinstance(open_time, bool) or not isinstance(open_time, int) or open_time < 0:
+                    logger.warning("Ignoring malformed MFP live candle openTime.")
+                    continue
+                cache = self._candle_cache.setdefault(cache_key, {})
+                cache[open_time] = event
+                if len(cache) > 2000:
+                    for old_time in sorted(cache)[:-2000]:
+                        cache.pop(old_time, None)
+        except asyncio.CancelledError:
+            raise
+        except MyFundedPerpsMarketDataError:
+            logger.warning("MFP candle subscription ended; it will be restored on the next fetch.")
+        except Exception:
+            logger.warning("MFP candle subscription failed; it will be restored on the next fetch.", exc_info=True)
+
+    async def _ensure_candle_subscription(
+        self, market: dict[str, Any], timeframe: str
+    ) -> tuple[MyFundedPerpsMarketStream, tuple[str, str, str]]:
+        """Reuse one multiplexed socket and one subscription for each candle topic."""
+        cache_key = (market["provider"], market["coin"], timeframe)
+        async with self._stream_lock:
+            if self._stream is None:
+                self._stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
+            stream = self._stream
+            await stream.connect()
+            task = self._candle_tasks.get(cache_key)
+            if task is None or task.done():
+                _, events = await stream.subscribe_candles(
+                    market["provider"],
+                    market["coin"],
+                    [timeframe],
+                    history_limit=0,
+                )
+                self._candle_tasks[cache_key] = asyncio.create_task(
+                    self._consume_candle_subscription(cache_key, events),
+                    name=f"mfp-candles-{market['coin']}-{timeframe}",
+                )
+        return stream, cache_key
+
     async def fetch_ohlcv(
         self,
         symbol: str,
@@ -1207,31 +1273,45 @@ class _MfpAsyncSurface:
         limit: int | None = None,
         params: dict | None = None,
     ) -> list[list]:
-        # Serialize socket creation; history requests then multiplex over one
-        # connection on Freqtrade's async event loop.
+        """Backfill history and merge it with the persistent live candle subscription."""
         await self.load_markets()
         market = self.markets.get(symbol)
         if market is None:
             raise OperationalException(f"Unknown MFP pair: {symbol}")
-        async with self._stream_lock:
-            if self._stream is None:
-                self._stream = MyFundedPerpsMarketStream(api_key=self.client.api_key)
-            await self._stream.connect()
-            stream = self._stream
         count = min(max(int(limit or 500), 1), 1000)
-        events = await stream.history(
+        stream, cache_key = await self._ensure_candle_subscription(market, timeframe)
+
+        # History is the recovery/backfill source on every fetch. The socket
+        # subscription remains active between calls and supplies low-latency
+        # updates to the same openTime-keyed cache.
+        history_events = await stream.history(
             market["provider"],
             market["coin"],
             timeframe,
             limit=count,
             start_time=since,
         )
-        return candle_events_to_ohlcv(
-            events,
+        cache = self._candle_cache.setdefault(cache_key, {})
+        for event in history_events:
+            if not isinstance(event, dict) or event.get("type") not in (None, "candle"):
+                continue
+            open_time = event.get("openTime")
+            if isinstance(open_time, int) and not isinstance(open_time, bool) and open_time >= 0:
+                cache[open_time] = event
+
+        merged = [
+            event
+            for event in cache.values()
+            if since is None or int(event.get("openTime", -1)) >= since
+        ]
+        rows = candle_events_to_ohlcv(
+            merged,
             provider=market["provider"],
             symbol=market["coin"],
             interval=timeframe,
         )
+        return rows[-count:]
+
 
     async def create_order(
         self,
