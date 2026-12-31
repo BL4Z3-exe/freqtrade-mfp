@@ -96,7 +96,7 @@ class MyFundedPerpsAccountState:
     def open_positions(self, account_id: str) -> list[dict[str, Any]]:
         return list(self.positions.get(str(account_id), {}).values())
 
-    def apply(  # noqa: C901self, frame: dict[str, Any]) -> bool:  # noqa: C901
+    def apply(self, frame: dict[str, Any]) -> bool:  # noqa: C901
         """Apply one frame; return False when the cache must not be trusted."""
         if not isinstance(frame, dict):
             self.stale = True
@@ -319,7 +319,7 @@ class MyFundedPerpsStream:
         self.last_seq = 0
         self.last_time: int | None = None
 
-    async def events(  # noqa: C901self) -> AsyncIterator[dict[str, Any]]:  # noqa: C901
+    async def events(self) -> AsyncIterator[dict[str, Any]]:  # noqa: C901
         """Yield decoded frames, resuming by sequence after transient disconnects."""
         attempt = 0
         while not self._closed:
