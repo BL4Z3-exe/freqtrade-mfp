@@ -2,6 +2,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from freqtrade.exchange import mfp_client as mfp_client_module
 from freqtrade.exchange.mfp_client import (
     LIVE_API_URL,
     SANDBOX_API_URL,
@@ -15,6 +16,23 @@ def _response(payload):
     response.json.return_value = payload
     response.raise_for_status.return_value = None
     return response
+
+
+def _policy_response(cooldown_ms=0, **policy_fields):
+    return _response({
+        "data": {
+            "limits": {"order_cooldown_ms": cooldown_ms},
+            **policy_fields,
+        }
+    })
+
+
+@pytest.fixture(autouse=True)
+def reset_account_order_policy_state():
+    with mfp_client_module._ACCOUNT_ORDER_STATE_LOCK:
+        mfp_client_module._ACCOUNT_ORDER_LOCKS.clear()
+        mfp_client_module._ACCOUNT_ORDER_POLICY.clear()
+        mfp_client_module._ACCOUNT_LAST_ORDER_ATTEMPT.clear()
 
 
 def test_test_key_selects_sandbox_host():
@@ -84,6 +102,7 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price)
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
         transport.request.side_effect = [
+            _policy_response(),
             _response({"data": {"bid": 49999, "ask": 50001, "mid": 50000}}),
             _response({"data": {"id": "order-1"}}),
         ]
@@ -100,7 +119,8 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price)
             leverage=2,
         )
         assert result == {"data": {"id": "order-1"}}
-        quote_call, order_call = transport.request.call_args_list
+        policy_call, quote_call, order_call = transport.request.call_args_list
+        assert policy_call.args[:2] == ("GET", "/v1/accounts/account-1/trading-policy")
         assert quote_call.args[:2] == (
             "GET",
             "/v1/markets/binance%7CBTCUSDT/quote",
@@ -125,7 +145,10 @@ def test_create_order_uses_fresh_quote_midpoint_not_caller_price(expected_price)
 def test_create_order_refuses_quote_marked_not_fillable():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"mid": 50000, "fillable": False}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"mid": 50000, "fillable": False}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
@@ -141,7 +164,7 @@ def test_create_order_refuses_quote_marked_not_fillable():
                 expected_price=50000,
                 leverage=2,
             )
-        assert transport.request.call_count == 1
+        assert transport.request.call_count == 2
         client.close()
 
 
@@ -152,6 +175,7 @@ def test_create_order_recovers_ambiguous_post_by_stable_client_order_id():
         transport = client_cls.return_value
         request = httpx.Request("POST", "https://developers.myfundedperpetuals.com/v1/orders")
         transport.request.side_effect = [
+            _policy_response(),
             _response({"data": {"mid": 50000, "fillable": True}}),
             httpx.ConnectError("connection dropped after request", request=request),
             _response(
@@ -183,9 +207,9 @@ def test_create_order_recovers_ambiguous_post_by_stable_client_order_id():
             client_order_id="gitpro-order-77",
         )
         assert result["data"]["id"] == "mfp-order-77"
-        assert transport.request.call_count == 3
-        post_call = transport.request.call_args_list[1]
-        lookup_call = transport.request.call_args_list[2]
+        assert transport.request.call_count == 4
+        post_call = transport.request.call_args_list[2]
+        lookup_call = transport.request.call_args_list[3]
         assert post_call.args[0] == "POST"
         assert post_call.kwargs["json"]["client_order_id"] == "gitpro-order-77"
         assert lookup_call.args[:2] == ("GET", "/v1/orders")
@@ -202,6 +226,7 @@ def test_create_order_does_not_retry_when_ambiguous_order_cannot_be_reconciled()
         transport = client_cls.return_value
         request = httpx.Request("POST", "https://developers.myfundedperpetuals.com/v1/orders")
         transport.request.side_effect = [
+            _policy_response(),
             _response({"data": {"mid": 50000, "fillable": True}}),
             httpx.ConnectError("connection dropped after request", request=request),
             _response({"data": []}),
@@ -221,7 +246,7 @@ def test_create_order_does_not_retry_when_ambiguous_order_cannot_be_reconciled()
                 client_order_id="gitpro-order-missing",
             )
         assert exc.value.recovery == "manual_reconciliation"
-        assert transport.request.call_count == 3
+        assert transport.request.call_count == 4
         client.close()
 
 
@@ -265,7 +290,10 @@ def test_api_error_preserves_recovery_metadata_and_retry_after():
 def test_create_order_refuses_quote_without_midpoint():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"bid": 49999}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"bid": 49999}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-1",
@@ -281,7 +309,7 @@ def test_create_order_refuses_quote_without_midpoint():
                 expected_price=50000,
                 leverage=2,
             )
-        assert transport.request.call_count == 1
+        assert transport.request.call_count == 2
         client.close()
 
 
@@ -573,7 +601,7 @@ def test_limit_order_maps_limit_price_gtd_and_attached_exits_without_market_quot
                 "replaceOverlappingExits": True,
             },
         )
-        assert transport.request.call_count == 1
+        assert transport.request.call_count == 2
         method, path = transport.request.call_args.args[:2]
         payload = transport.request.call_args.kwargs["json"]
         assert (method, path) == ("POST", "/v1/orders")
