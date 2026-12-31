@@ -702,6 +702,13 @@ class _MfpCcxtSurface:
             or market.get("info", {}).get("min_amount")
             or size_step
         )
+        max_market_size_raw = market.get("info", {}).get("max_size")
+        try:
+            max_market_size = (
+                float(max_market_size_raw) if max_market_size_raw is not None else None
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise OperationalException(f"MFP market {symbol} has invalid max_size.") from exc
         size_tolerance = max(1e-12, abs(market_size) * 1e-9)
         if not math.isfinite(size_step) or size_step <= 0:
             raise OperationalException(f"MFP market {symbol} has invalid size_step.")
@@ -718,7 +725,19 @@ class _MfpCcxtSurface:
             raise OperationalException(
                 f"MFP order size {market_size} is below market min_size {min_market_size}."
             )
-        requested_leverage = float(params.get("leverage", 1))
+        if max_market_size is not None:
+            if not math.isfinite(max_market_size) or max_market_size <= 0:
+                raise OperationalException(f"MFP market {symbol} has invalid max_size.")
+            if market_size > max_market_size + size_tolerance:
+                raise OperationalException(
+                    f"MFP order size {market_size} exceeds market max_size {max_market_size}."
+                )
+        try:
+            requested_leverage = float(params.get("leverage", 1))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise OperationalException("MFP order leverage must be numeric.") from exc
+        if not math.isfinite(requested_leverage) or requested_leverage <= 0:
+            raise OperationalException("MFP order leverage must be finite and positive.")
         maximum_leverage = market.get("max_leverage")
         if maximum_leverage is not None:
             try:
@@ -1316,6 +1335,9 @@ class _MfpAsyncSurface:
             open_time = event.get("openTime")
             if isinstance(open_time, int) and not isinstance(open_time, bool) and open_time >= 0:
                 cache.setdefault(open_time, event)
+        if len(cache) > 2000:
+            for old_time in sorted(cache)[:-2000]:
+                cache.pop(old_time, None)
 
         merged = [
             event
