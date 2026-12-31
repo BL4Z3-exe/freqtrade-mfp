@@ -133,6 +133,22 @@ market-order lifecycle:
   non-unique read-only reconciliation requires manual reconciliation.
 - Mutation HTTP 5xx responses are treated as ambiguous and require a status
   lookup; ordinary client errors are not retried.
+
+### REST GET quota and retry behavior
+
+MFP applies a shared limit of 60 GET requests per minute per API key across
+REST endpoints. The client coordinates all instances in the same process with
+an in-memory rolling 60-second window and caps its own traffic at 55 requests
+per minute per key, leaving five requests of headroom for other tools or
+processes. The limiter indexes state with a SHA-256 digest of the API host and
+key; it does not use the raw API key as a dictionary key.
+
+Only idempotent GET requests are retried after HTTP 429 responses. The client
+honors a numeric `Retry-After` value, bounded to 1–30 seconds, and makes at
+most two retries after the initial request. POST, PUT, PATCH, and DELETE are
+never automatically replayed, including after rate limits or ambiguous
+transport/server failures. Mutation outcomes must be reconciled by a
+read-only order/position lookup before another write is considered.
 - REST API errors inherit from CCXT's `ExchangeError` hierarchy so Freqtrade's
   exchange wrappers can apply their normal temporary/operational error handling
   instead of leaking an unrecognized transport exception.
