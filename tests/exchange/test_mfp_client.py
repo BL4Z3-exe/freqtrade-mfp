@@ -389,9 +389,13 @@ def test_orders_request_supports_working_status_filter():
 def test_full_position_close_omits_size_and_sends_client_order_id():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"id": "close-1"}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "close-1"}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
+            account_id="account-1",
             allow_order_submission=True,
         )
         client.close_position(
@@ -400,7 +404,7 @@ def test_full_position_close_omits_size_and_sends_client_order_id():
             idempotency_key="close-intent-1",
             client_order_id="close-order-1",
         )
-        args, kwargs = transport.request.call_args
+        args, kwargs = transport.request.call_args_list[-1]
         assert args == ("POST", "/v1/positions/position-1/close")
         assert kwargs["json"] == {
             "type": "market",
@@ -414,9 +418,13 @@ def test_full_position_close_omits_size_and_sends_client_order_id():
 def test_partial_position_close_includes_only_requested_size():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response({"data": {"id": "close-partial"}})
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "close-partial"}}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
+            account_id="account-1",
             allow_order_submission=True,
         )
         client.close_position(
@@ -426,7 +434,7 @@ def test_partial_position_close_includes_only_requested_size():
             idempotency_key="partial-close-intent",
             client_order_id="partial-close-order",
         )
-        args, kwargs = transport.request.call_args
+        args, kwargs = transport.request.call_args_list[-1]
         assert args == ("POST", "/v1/positions/position-1/close")
         assert kwargs["json"] == {
             "type": "market",
@@ -452,11 +460,13 @@ def test_position_close_surfaces_api_rejection_without_retry():
         response.json.return_value = {
             "error": {"message": "invalid close request", "code": "invalid_request"}
         }
-        transport.request.side_effect = httpx.HTTPStatusError(
-            "bad request", request=Mock(), response=response
-        )
+        transport.request.side_effect = [
+            _policy_response(),
+            httpx.HTTPStatusError("bad request", request=Mock(), response=response),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
+            account_id="account-1",
             allow_order_submission=True,
         )
         with pytest.raises(MyFundedPerpsAPIError) as exc:
@@ -464,7 +474,7 @@ def test_position_close_surfaces_api_rejection_without_retry():
         assert exc.value.status_code == 400
         assert exc.value.code == "invalid_request"
         assert exc.value.request_id == "request-400"
-        assert transport.request.call_count == 1
+        assert transport.request.call_count == 2
         client.close()
 
 
@@ -475,21 +485,26 @@ def test_position_close_timeout_is_ambiguous_and_never_retried():
 
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.side_effect = httpx.ReadTimeout("timed out")
+        transport.request.side_effect = [
+            _policy_response(),
+            httpx.ReadTimeout("timed out"),
+            _response({"data": []}),
+        ]
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
+            account_id="account-1",
             allow_order_submission=True,
         )
         with pytest.raises(MyFundedPerpsAPIError) as exc:
             client.close_position("position-1", expected_price=50000, idempotency_key="close-once")
         assert exc.value.recovery == "manual_reconciliation"
-        # One POST plus one read-only lookup; the close is never replayed.
-        assert transport.request.call_count == 2
-        assert transport.request.call_args_list[0].args[:2] == (
+        # One policy read, one POST and one read-only lookup; no replay.
+        assert transport.request.call_count == 3
+        assert transport.request.call_args_list[1].args[:2] == (
             "POST",
             "/v1/positions/position-1/close",
         )
-        assert transport.request.call_args_list[1].args[:2] == ("GET", "/v1/orders")
+        assert transport.request.call_args_list[2].args[:2] == ("GET", "/v1/orders")
         client.close()
 
 
@@ -502,6 +517,7 @@ def test_position_close_recovers_ambiguous_post_by_stable_client_order_id():
             "POST", "https://developers.myfundedperpetuals.com/v1/positions/position-1/close"
         )
         transport.request.side_effect = [
+            _policy_response(),
             httpx.ConnectError("connection dropped after request", request=request),
             _response(
                 {
@@ -531,8 +547,8 @@ def test_position_close_recovers_ambiguous_post_by_stable_client_order_id():
             client_order_id="gitpro-close-9",
         )
         assert result["data"]["id"] == "close-order-9"
-        assert transport.request.call_count == 2
-        post_call, lookup_call = transport.request.call_args_list
+        assert transport.request.call_count == 3
+        _, post_call, lookup_call = transport.request.call_args_list
         assert post_call.args[:2] == ("POST", "/v1/positions/position-1/close")
         assert post_call.kwargs["json"]["client_order_id"] == "gitpro-close-9"
         assert lookup_call.args[:2] == ("GET", "/v1/orders")
