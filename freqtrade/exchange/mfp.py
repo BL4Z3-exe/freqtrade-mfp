@@ -1297,7 +1297,7 @@ class _MfpAsyncSurface:
                 continue
             open_time = event.get("openTime")
             if isinstance(open_time, int) and not isinstance(open_time, bool) and open_time >= 0:
-                cache[open_time] = event
+                cache.setdefault(open_time, event)
 
         merged = [
             event
