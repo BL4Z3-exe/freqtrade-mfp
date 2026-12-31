@@ -931,8 +931,6 @@ class _MfpCcxtSurface:
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
         if remaining_raw is None and "initial_size" in raw and "size" in raw:
             remaining_raw = raw.get("size")
-        has_explicit_amount = any(key in raw for key in ("initial_size", "original_size", "amount"))
-        has_explicit_filled = any(key in raw for key in ("filled_size", "filled", "executed_size"))
         try:
             filled = float(filled_raw or 0)
             if amount_raw is None and raw.get("size") is not None:
