@@ -1576,3 +1576,25 @@ def test_async_surface_falls_back_to_rest_when_account_stream_is_stale():
     positions, orders = asyncio.run(run())
     assert positions == [{"id": "rest-position"}]
     assert orders == [{"id": "rest-order"}]
+
+def test_mfp_non_unit_contract_size_quotes_use_native_market_units():
+    class FakeClient:
+        quoted_size = None
+
+        def get_quote(self, market_id, side, size):
+            self.quoted_size = size
+            return {"data": {"bid": 6025.0, "ask": 6025.5, "mid": 6025.25}}
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "cme|ES",
+        "symbol": "ES/USD:USD",
+        "contractSize": 50,
+        "limits": {"amount": {"min": 2}},
+        "info": {"min_size": 100},
+    }
+    surface.market = lambda symbol: market
+    ticker = surface.fetch_ticker("ES/USD:USD")
+    assert surface.client.quoted_size == 100
+    assert ticker["last"] == 6025.25
