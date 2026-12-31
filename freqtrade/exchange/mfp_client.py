@@ -307,13 +307,17 @@ class MyFundedPerpsClient:
             rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
             if isinstance(rows, dict):
                 rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
-            matches = [
-                row
-                for row in rows
-                if isinstance(row, dict)
-                and str(row.get("client_order_id") or row.get("clientOrderId") or "")
-                == stable_client_order_id
-            ] if isinstance(rows, list) else []
+            matches = (
+                [
+                    row
+                    for row in rows
+                    if isinstance(row, dict)
+                    and str(row.get("client_order_id") or row.get("clientOrderId") or "")
+                    == stable_client_order_id
+                ]
+                if isinstance(rows, list)
+                else []
+            )
             if len(matches) == 1:
                 return {"data": matches[0]}
             raise MyFundedPerpsAPIError(
