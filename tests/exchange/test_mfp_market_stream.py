@@ -39,7 +39,7 @@ def test_history_validates_price_kind():
 
 
 def test_history_validates_time_window():
-    stream = MyFundedPerpsMarketStream()
+    stream = MyFundedPerpsMarketStream(api_key="fp_live_example")
     with pytest.raises(ValueError, match="start_time"):
         import asyncio
 
@@ -47,7 +47,7 @@ def test_history_validates_time_window():
 
 
 def test_history_validates_limit():
-    stream = MyFundedPerpsMarketStream()
+    stream = MyFundedPerpsMarketStream(api_key="fp_live_example")
     with pytest.raises(ValueError, match="limit"):
         import asyncio
 
