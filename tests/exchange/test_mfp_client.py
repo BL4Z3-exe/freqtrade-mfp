@@ -1452,9 +1452,7 @@ def test_get_quota_is_shared_across_client_instances(monkeypatch):
     client_two.base_url = client_one.base_url
     client_two.api_key = client_one.api_key
     # Seed the exact per-key hash used by both instances at the limit.
-    state_key = hashlib.sha256(
-        f"{client_one.base_url}:{client_one.api_key}".encode()
-    ).hexdigest()
+    state_key = hashlib.sha256(f"{client_one.base_url}:{client_one.api_key}".encode()).hexdigest()
     with mfp_client_module._API_GET_REQUEST_LOCK:
         mfp_client_module._API_GET_REQUESTS.clear()
         # Keep all 55 entries inside the rolling window but stagger their age.
