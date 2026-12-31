@@ -96,7 +96,7 @@ class MyFundedPerpsAccountState:
     def open_positions(self, account_id: str) -> list[dict[str, Any]]:
         return list(self.positions.get(str(account_id), {}).values())
 
-    def apply(self, frame: dict[str, Any]) -> bool:  # noqa: C901
+    def apply(  # noqa: C901self, frame: dict[str, Any]) -> bool:  # noqa: C901
         """Apply one frame; return False when the cache must not be trusted."""
         if not isinstance(frame, dict):
             self.stale = True
@@ -319,7 +319,7 @@ class MyFundedPerpsStream:
         self.last_seq = 0
         self.last_time: int | None = None
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:  # noqa: C901
+    async def events(  # noqa: C901self) -> AsyncIterator[dict[str, Any]]:  # noqa: C901
         """Yield decoded frames, resuming by sequence after transient disconnects."""
         attempt = 0
         while not self._closed:
@@ -405,7 +405,9 @@ class MyFundedPerpsStream:
                     self.last_time = None
                 delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
                 attempt += 1
-                logger.warning("MFP account stream closed (%s); retrying in %.1fs", exc, delay)
+                logger.warning(
+                    "MFP account stream closed (%s); retrying in %.1fs", exc, delay
+                )
                 await asyncio.sleep(delay)
             except (WebSocketException, OSError) as exc:
                 self._socket = None
