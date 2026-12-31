@@ -11,6 +11,9 @@ import asyncio
 import json
 import logging
 import os
+import threading
+import time
+from collections import deque
 from collections.abc import AsyncIterator
 from typing import Any, Self
 
@@ -20,6 +23,12 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 
 logger = logging.getLogger(__name__)
 MARKET_STREAM_URL = "wss://api-stream.myfundedperpetuals.com/v1/market-data"
+
+# MFP's history quota is per API key, not per Freqtrade coroutine. Coordinate
+# the 30/minute ceiling across client objects in this Python process.
+_HISTORY_REQUEST_LOCK = threading.Lock()
+_HISTORY_REQUEST_TIMES: deque[float] = deque()
+_HISTORY_REQUESTS_PER_MINUTE = 30
 
 
 class MyFundedPerpsMarketDataError(Exception):
@@ -53,6 +62,7 @@ class MyFundedPerpsMarketStream:
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._subscriptions: dict[int, asyncio.Queue[dict[str, Any]]] = {}
         self._subscription_topics: dict[int, str] = {}
+        self._history_semaphore = asyncio.Semaphore(4)
         self._closed = False
 
     async def connect(self) -> None:
@@ -208,6 +218,19 @@ class MyFundedPerpsMarketStream:
         finally:
             self._pending.pop(request_id, None)
 
+    async def _wait_for_history_quota(self) -> None:
+        """Wait for a process-wide slot under MFP's per-key history quota."""
+        while True:
+            with _HISTORY_REQUEST_LOCK:
+                now = time.monotonic()
+                while _HISTORY_REQUEST_TIMES and now - _HISTORY_REQUEST_TIMES[0] >= 60.0:
+                    _HISTORY_REQUEST_TIMES.popleft()
+                if len(_HISTORY_REQUEST_TIMES) < _HISTORY_REQUESTS_PER_MINUTE:
+                    _HISTORY_REQUEST_TIMES.append(now)
+                    return
+                delay = max(0.01, 60.0 - (now - _HISTORY_REQUEST_TIMES[0]))
+            await asyncio.sleep(delay)
+
     async def history(
         self,
         provider: str,
@@ -239,7 +262,9 @@ class MyFundedPerpsMarketStream:
             payload["startTime"] = start_time
         if end_time is not None:
             payload["endTime"] = end_time
-        response = await self._request("candles.history", payload)
+        async with self._history_semaphore:
+            await self._wait_for_history_quota()
+            response = await self._request("candles.history", payload)
         result = response.get("result")
         if not isinstance(result, list):
             raise MyFundedPerpsMarketDataError(
