@@ -802,20 +802,89 @@ class _MfpCcxtSurface:
         fill_price = raw.get(
             "fill_price", raw.get("average_price", raw.get("average", raw.get("avg_fill_price")))
         )
-        # MFP has returned a terminal filled status with filled_size=0 and
-        # stale size=initial_size, while providing a valid execution price.
-        # In that specific terminal case, status + fill price prove completion.
+        # MFP's captured terminal response can contain filled_size=0 while
+        # size still equals initial_size. Do not infer execution from status or
+        # fill_price alone: require a consistent position-size transition.
         if raw_status == "filled":
-            if filled == 0 and (
-                fill_price is not None or (not has_explicit_amount and not has_explicit_filled)
-            ):
-                # Older close responses only contain size and terminal status;
-                # canonical MFP responses use initial_size/filled_size/fill_price.
+            if filled == 0:
+                if fill_price is None:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} is marked filled but has no execution price."
+                    )
+                position_after_raw = raw.get(
+                    "position_size_after", raw.get("positionSizeAfter")
+                )
+                if position_after_raw is None:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} reports zero filled_size without "
+                        "position_size_after; exact execution quantity cannot be reconciled."
+                    )
+                try:
+                    position_after = float(position_after_raw)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} has invalid position_size_after."
+                    ) from exc
+                if not math.isfinite(position_after) or position_after < 0:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} has invalid position_size_after."
+                    )
+
+                position_before_raw = raw.get(
+                    "position_size_before", raw.get("positionSizeBefore")
+                )
+                reduce_only = bool(raw.get("reduce_only", raw.get("reduceOnly", False)))
+                if position_before_raw is not None:
+                    try:
+                        position_before = float(position_before_raw)
+                    except (TypeError, ValueError, OverflowError) as exc:
+                        raise OperationalException(
+                            f"MFP order {order_id!r} has invalid position_size_before."
+                        ) from exc
+                    if not math.isfinite(position_before) or position_before < 0:
+                        raise OperationalException(
+                            f"MFP order {order_id!r} has invalid position_size_before."
+                        )
+                    executed_delta = abs(position_after - position_before)
+                    quantity_matches = math.isclose(
+                        executed_delta, amount, rel_tol=1e-9, abs_tol=1e-12
+                    )
+                elif reduce_only:
+                    # Without a before snapshot, only a complete flatten is
+                    # unambiguous for the MFP reduce-only close response.
+                    quantity_matches = math.isclose(
+                        position_after, 0.0, rel_tol=0.0, abs_tol=1e-12
+                    )
+                else:
+                    # Without a before snapshot, only a flat-to-position entry
+                    # whose resulting net size equals this order is provable.
+                    quantity_matches = math.isclose(
+                        position_after, amount, rel_tol=1e-9, abs_tol=1e-12
+                    )
+                if not quantity_matches:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} is marked filled but its position-size "
+                        "transition does not prove the requested quantity executed."
+                    )
                 filled = amount
             elif not math.isclose(filled, amount, rel_tol=1e-9, abs_tol=1e-12):
                 raise OperationalException(
                     f"MFP order {order_id!r} is marked filled with a partial filled_size."
                 )
+            explicit_remaining = raw.get("remaining_size", raw.get("remaining"))
+            if explicit_remaining is not None:
+                try:
+                    explicit_remaining_value = float(explicit_remaining)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise OperationalException(
+                        f"MFP order {order_id!r} has invalid remaining quantity."
+                    ) from exc
+                if not math.isfinite(explicit_remaining_value) or not math.isclose(
+                    explicit_remaining_value, 0.0, rel_tol=0.0, abs_tol=1e-12
+                ):
+                    raise OperationalException(
+                        f"MFP order {order_id!r} is marked filled but reports a non-zero remainder."
+                    )
             remaining = 0.0
 
         if status == "open" and (
