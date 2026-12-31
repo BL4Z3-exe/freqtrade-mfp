@@ -84,9 +84,7 @@ def _order_quantity_evidence(
     except (TypeError, ValueError, OverflowError):
         return False
     tolerance = max(1e-12, expected_size * 1e-8)
-    if not all(map(lambda value: value >= 0 and value < float("inf"), (
-        amount, filled, position_after
-    ))):
+    if not all(value >= 0 and value < float("inf") for value in (amount, filled, position_after)):
         return False
     if not fill_price > 0 or not fill_price < float("inf"):
         return False
@@ -220,12 +218,10 @@ def _submit_and_confirm(
             "Order fill was not confirmed within 90 seconds. No close was attempted; "
             "check MFP order/position state manually. Do not rerun this workflow."
         )
-    report["entry_order_quantity_verified"] = _order_quantity_evidence(
-        final_order, SIZE, SIZE
-    )
+    report["entry_order_quantity_verified"] = _order_quantity_evidence(final_order, SIZE, SIZE)
 
 
-def _close_and_verify(
+def _close_and_verify(  # noqa: C901
     client: MyFundedPerpsClient,
     account_id: str,
     close_order_id: str,
