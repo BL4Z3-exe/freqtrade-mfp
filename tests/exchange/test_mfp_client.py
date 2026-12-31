@@ -1166,3 +1166,33 @@ def test_position_exit_stale_snapshot_conflict_is_not_replayed():
             "/v1/positions/position-1/exit-orders",
         )
         client.close()
+
+
+def test_stop_market_order_accepts_freqtrade_stop_price_and_reduce_only():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "stoploss-1"}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-stoploss",
+            allow_order_submission=True,
+        )
+        client.create_order(
+            market_id="binance|BTCUSDT",
+            side="sell",
+            size=0.001,
+            expected_price=None,
+            leverage=2,
+            order_type="stop_market",
+            order_params={"stopPrice": 48000, "reduceOnly": True},
+        )
+        _, post_call = transport.request.call_args_list
+        assert post_call.args[:2] == ("POST", "/v1/orders")
+        assert post_call.kwargs["json"]["type"] == "stop_market"
+        assert post_call.kwargs["json"]["trigger_price"] == 48000
+        assert post_call.kwargs["json"]["reduce_only"] is True
+        assert "expected_price" not in post_call.kwargs["json"]
+        client.close()
