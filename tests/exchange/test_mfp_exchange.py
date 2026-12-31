@@ -216,10 +216,15 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
             self.api_key = api_key
             self.connect_count = 0
             self.history_count = 0
+            self.subscribe_count = 0
+            self.connected = False
+            self.live_queue = asyncio.Queue()
             self.instances.append(self)
 
         async def connect(self):
-            self.connect_count += 1
+            if not self.connected:
+                self.connect_count += 1
+                self.connected = True
 
         async def history(self, provider, symbol, interval, **kwargs):
             self.history_count += 1
@@ -239,13 +244,26 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
                 }
             ]
 
+        async def subscribe_candles(
+            self, provider, symbol, intervals, *, history_limit=0
+        ):
+            self.subscribe_count += 1
+
+            async def events():
+                while True:
+                    yield await self.live_queue.get()
+
+            return self.subscribe_count, events()
+
         async def close(self):
-            return None
+            self.connected = False
 
     surface = object.__new__(_MfpAsyncSurface)
     surface._sync = SimpleNamespace(client=SimpleNamespace(api_key="fp_test_example"))
     surface._stream_lock = asyncio.Lock()
     surface._stream = None
+    surface._candle_tasks = {}
+    surface._candle_cache = {}
     surface.markets = {
         "BTC/USDT:USDT": {
             "id": "binance|BTCUSDT",
@@ -266,15 +284,39 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     async def run():
         first = await surface.fetch_ohlcv("BTC/USDT:USDT", "5m", limit=10)
         second = await surface.fetch_ohlcv("BTC/USDT:USDT", "5m", limit=10)
-        return first, second
+        await surface._stream.live_queue.put(
+            {
+                "type": "candle",
+                "provider": "binance",
+                "symbol": "BTCUSDT",
+                "interval": "5m",
+                "openTime": 1_700_000_000_000,
+                "open": "100",
+                "high": "103",
+                "low": "99",
+                "close": "102",
+                "volume": "3",
+                "isFinal": False,
+            }
+        )
+        await asyncio.sleep(0)
+        third = await surface.fetch_ohlcv("BTC/USDT:USDT", "5m", limit=10)
+        task = surface._candle_tasks[("binance", "BTCUSDT", "5m")]
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return first, second, third
 
-    first, second = asyncio.run(run())
+    first, second, third = asyncio.run(run())
     assert first == second
     assert len(FakeStream.instances) == 1
-    assert FakeStream.instances[0].connect_count == 2
-    assert FakeStream.instances[0].history_count == 2
-
-
+    assert FakeStream.instances[0].connect_count == 1
+    assert FakeStream.instances[0].history_count == 3
+    assert FakeStream.instances[0].subscribe_count == 1
+    assert third[-1][4] == 102
+    assert third[-1][5] == 3
 def test_mfp_non_unit_contract_size_converts_contracts_to_market_units():
     class FakeClient:
         allow_order_submission = True
