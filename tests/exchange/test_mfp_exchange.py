@@ -1720,7 +1720,12 @@ def test_mfp_adapter_maps_ccxt_edit_order_amount_to_market_units():
     )
     assert surface.client.captured == (
         "working-es-1",
-        {"price": 6050.0, "size": 100.0, "idempotency_key": None},
+        {
+            "price": 6050.0,
+            "size": 100.0,
+            "idempotency_key": None,
+            "market_category": None,
+        },
     )
     assert edited["amount"] == 2
     assert edited["remaining"] == 2
