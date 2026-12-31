@@ -684,7 +684,7 @@ class _MfpCcxtSurface:
         size_step = float(
             market.get("info", {}).get("size_step")
             or market.get("info", {}).get("amount_step")
-            or market_contract_size
+            or (0.001 if math.isclose(market_contract_size, 1.0) else market_contract_size)
         )
         min_market_size = float(
             market.get("info", {}).get("min_size")
@@ -707,6 +707,20 @@ class _MfpCcxtSurface:
             raise OperationalException(
                 f"MFP order size {market_size} is below market min_size {min_market_size}."
             )
+        requested_leverage = float(params.get("leverage", 1))
+        maximum_leverage = market.get("max_leverage")
+        if maximum_leverage is not None:
+            try:
+                maximum_leverage = float(maximum_leverage)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise OperationalException(f"MFP market {symbol} has invalid maximum leverage.") from exc
+            if not math.isfinite(maximum_leverage) or maximum_leverage <= 0:
+                raise OperationalException(f"MFP market {symbol} has invalid maximum leverage.")
+            if requested_leverage > maximum_leverage:
+                raise OperationalException(
+                    f"Requested leverage {requested_leverage} exceeds MFP effective "
+                    f"market leverage limit {maximum_leverage} for {symbol}."
+                )
         supported_order_types = {
             "market",
             "limit",
