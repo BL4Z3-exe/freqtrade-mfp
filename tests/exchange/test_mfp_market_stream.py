@@ -7,25 +7,31 @@ from freqtrade.exchange.mfp_market_stream import (
 )
 
 
-def test_market_stream_is_public_and_does_not_require_api_key(monkeypatch):
+def test_market_stream_requires_an_api_key(monkeypatch):
     monkeypatch.delenv("MFP_API_KEY", raising=False)
-    monkeypatch.delenv("FP_API_KEY", raising=False)
-    stream = MyFundedPerpsMarketStream()
-    assert stream.url == MARKET_STREAM_URL
+    with pytest.raises(ValueError, match="Set MFP_API_KEY"):
+        MyFundedPerpsMarketStream()
 
 
-def test_market_stream_ignores_credentials_instead_of_authenticating():
-    stream = MyFundedPerpsMarketStream(api_key="not-a-trading-key")
+@pytest.mark.parametrize("key", ["fp_live_readonly", "fp_test_sandbox"])
+def test_market_stream_accepts_read_only_or_test_key(key):
+    stream = MyFundedPerpsMarketStream(api_key=key)
     assert stream.url == MARKET_STREAM_URL
+    assert stream.api_key == key
+
+
+def test_market_stream_rejects_unknown_key_prefix():
+    with pytest.raises(ValueError, match="valid fp_live_ or fp_test_"):
+        MyFundedPerpsMarketStream(api_key="not-a-trading-key")
 
 
 def test_market_stream_only_accepts_official_endpoint():
     with pytest.raises(ValueError, match="documented public stream URL"):
-        MyFundedPerpsMarketStream(url="wss://example.invalid/stream")
+        MyFundedPerpsMarketStream(api_key="fp_live_example", url="wss://example.invalid/stream")
 
 
 def test_history_validates_price_kind():
-    stream = MyFundedPerpsMarketStream()
+    stream = MyFundedPerpsMarketStream(api_key="fp_live_example")
     with pytest.raises(ValueError, match="price_kind"):
         import asyncio
 
@@ -54,7 +60,7 @@ def test_market_stream_error_type_is_public():
 
 
 @pytest.mark.asyncio
-async def test_connect_never_sends_account_authorization(monkeypatch):
+async def test_connect_sends_required_bearer_authorization(monkeypatch):
     stream = MyFundedPerpsMarketStream(api_key="fp_live_example")
     captured = {}
 
@@ -78,4 +84,4 @@ async def test_connect_never_sends_account_authorization(monkeypatch):
     await stream.connect()
     await stream.close()
     assert captured["url"] == MARKET_STREAM_URL
-    assert "additional_headers" not in captured
+    assert captured["additional_headers"] == {"Authorization": "Bearer fp_live_example"}
