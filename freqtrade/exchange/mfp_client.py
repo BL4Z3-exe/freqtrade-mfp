@@ -671,7 +671,7 @@ class MyFundedPerpsClient:
             payload["type"] = normalized_type
 
         needs_fresh_quote = normalized_type == "market"
-        elif normalized_type == "limit":
+        if normalized_type == "limit":
             if option("limitPrice", "limit_price") is not None:
                 payload["limit_price"] = positive_option("limit_price", "limitPrice", "limit_price")
             elif expected_price is not None:
