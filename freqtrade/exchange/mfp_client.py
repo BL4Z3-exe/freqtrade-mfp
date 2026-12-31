@@ -11,8 +11,8 @@ import math
 import os
 import threading
 import time
-from contextlib import contextmanager
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Self
 from uuid import uuid4
 
@@ -167,7 +167,9 @@ class MyFundedPerpsClient:
         except httpx.HTTPError as exc:
             # A transport failure during a write has an unknown outcome. Never
             # silently retry it with a fresh idempotency key.
-            recovery = "check_status" if method.upper() in {"POST", "PUT", "PATCH", "DELETE"} else None
+            recovery = (
+                "check_status" if method.upper() in {"POST", "PUT", "PATCH", "DELETE"} else None
+            )
             raise MyFundedPerpsAPIError(
                 f"MFP transport error for {path}: {exc}",
                 recovery=recovery,
@@ -258,7 +260,7 @@ class MyFundedPerpsClient:
         """Fetch one order by its server-assigned MFP order id."""
         return self._request("GET", f"/v1/orders/{order_id}")
 
-    def modify_order(
+    def modify_order(  # noqa: C901
         self,
         order_id: str,
         *,
@@ -358,12 +360,12 @@ class MyFundedPerpsClient:
         with _ACCOUNT_ORDER_STATE_LOCK:
             _ACCOUNT_ORDER_POLICY.pop(state_key, None)
 
-    def cache_trading_policy(
-        self, account_id: str, policy: dict[str, Any]
-    ) -> None:
+    def cache_trading_policy(self, account_id: str, policy: dict[str, Any]) -> None:
         """Cache a policy snapshot received from REST or the account stream."""
-        if not account_id or not isinstance(policy, dict) or not isinstance(
-            policy.get("limits"), dict
+        if (
+            not account_id
+            or not isinstance(policy, dict)
+            or not isinstance(policy.get("limits"), dict)
         ):
             raise MyFundedPerpsAPIError(
                 "MFP trading-policy snapshot is incomplete; refusing order placement."
@@ -376,9 +378,7 @@ class MyFundedPerpsClient:
                 "MFP trading policy contains an invalid order_cooldown_ms."
             ) from exc
         if cooldown_ms < 0 or isinstance(raw_cooldown, bool):
-            raise MyFundedPerpsAPIError(
-                "MFP trading policy contains an invalid order_cooldown_ms."
-            )
+            raise MyFundedPerpsAPIError("MFP trading policy contains an invalid order_cooldown_ms.")
         state_key = f"{self.base_url}:{account_id}"
         with _ACCOUNT_ORDER_STATE_LOCK:
             _ACCOUNT_ORDER_POLICY[state_key] = (time.monotonic(), dict(policy), cooldown_ms)
@@ -393,9 +393,8 @@ class MyFundedPerpsClient:
         self.cache_trading_policy(target, policy)
         return response
 
-
     @contextmanager
-    def _order_submission_slot(
+    def _order_submission_slot(  # noqa: C901
         self,
         account_id: str,
         *,
@@ -442,7 +441,10 @@ class MyFundedPerpsClient:
                     code="copy_follower_locked",
                 )
             if opening:
-                if policy_bool("opening_exposure_restricted") or policy.get("restriction") is not None:
+                if (
+                    policy_bool("opening_exposure_restricted")
+                    or policy.get("restriction") is not None
+                ):
                     raise MyFundedPerpsAPIError(
                         "MFP trading policy restricts opening or increasing exposure.",
                         code="opening_exposure_restricted",
@@ -461,8 +463,10 @@ class MyFundedPerpsClient:
                         )
                     platform_halt = halt.get("platform", False)
                     categories = halt.get("categories", [])
-                    if not isinstance(platform_halt, bool) or not isinstance(categories, list) or any(
-                        not isinstance(item, str) for item in categories
+                    if (
+                        not isinstance(platform_halt, bool)
+                        or not isinstance(categories, list)
+                        or any(not isinstance(item, str) for item in categories)
                     ):
                         raise MyFundedPerpsAPIError(
                             "MFP trading-halt policy is malformed; refusing new exposure."
@@ -498,12 +502,11 @@ class MyFundedPerpsClient:
 
             yield mark_attempt
 
-
     def get_position(self, position_id: str) -> Any:
         """Fetch one position by its MFP position id."""
         return self._request("GET", f"/v1/positions/{position_id}")
 
-    def close_position(
+    def close_position(  # noqa: C901
         self,
         position_id: str,
         expected_price: float | None,
@@ -555,7 +558,7 @@ class MyFundedPerpsClient:
                 payload["slippage_tolerance_bps"] = slippage_value
         elif normalized_type == "limit":
             raw_limit = options.get("limitPrice", options.get("limit_price", expected_price))
-            if isinstance(raw_limit, bool):
+            if raw_limit is None or isinstance(raw_limit, bool):
                 raise ValueError("limit close requires a finite positive limit_price.")
             try:
                 limit_price = float(raw_limit)
@@ -574,7 +577,7 @@ class MyFundedPerpsClient:
                     payload["time_in_force"] = tif
             gtd = options.get("gtdExpiresAt", options.get("gtd_expires_at"))
             if payload.get("time_in_force") == "gtd":
-                if isinstance(gtd, bool):
+                if gtd is None or isinstance(gtd, bool):
                     raise ValueError("GTD limit close requires a positive gtd_expires_at.")
                 try:
                     gtd_value = int(gtd)
@@ -587,7 +590,7 @@ class MyFundedPerpsClient:
                 raise ValueError("gtd_expires_at requires time_in_force='gtd'.")
         else:
             raw_trigger = options.get("triggerPrice", options.get("trigger_price"))
-            if isinstance(raw_trigger, bool):
+            if raw_trigger is None or isinstance(raw_trigger, bool):
                 raise ValueError("Conditional close requires a positive trigger_price.")
             try:
                 trigger_price = float(raw_trigger)
@@ -642,15 +645,22 @@ class MyFundedPerpsClient:
                         "reconciliation failed. Manual reconciliation is required.",
                         recovery="manual_reconciliation",
                     ) from lookup_exc
-                rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
+                rows = (
+                    recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
+                )
                 if isinstance(rows, dict):
                     rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
-                matches = [
-                    row for row in rows
-                    if isinstance(row, dict)
-                    and str(row.get("client_order_id") or row.get("clientOrderId") or "")
-                    == stable_client_order_id
-                ] if isinstance(rows, list) else []
+                matches = (
+                    [
+                        row
+                        for row in rows
+                        if isinstance(row, dict)
+                        and str(row.get("client_order_id") or row.get("clientOrderId") or "")
+                        == stable_client_order_id
+                    ]
+                    if isinstance(rows, list)
+                    else []
+                )
                 if len(matches) == 1:
                     return {"data": matches[0]}
                 raise MyFundedPerpsAPIError(
@@ -659,7 +669,7 @@ class MyFundedPerpsClient:
                     recovery="manual_reconciliation",
                 ) from exc
 
-    def set_position_exit_orders(
+    def set_position_exit_orders(  # noqa: C901
         self,
         position_id: str,
         expected_position_size: float,
@@ -680,7 +690,11 @@ class MyFundedPerpsClient:
             raise ValueError("expected_position_size must be finite and positive.") from exc
         if not math.isfinite(position_size) or position_size <= 0:
             raise ValueError("expected_position_size must be finite and positive.")
-        if not isinstance(expected_orders, list) or not isinstance(operations, list) or not operations:
+        if (
+            not isinstance(expected_orders, list)
+            or not isinstance(operations, list)
+            or not operations
+        ):
             raise ValueError("expected_orders and a non-empty operations list are required.")
 
         normalized_expected: list[dict[str, Any]] = []
@@ -713,7 +727,9 @@ class MyFundedPerpsClient:
                 group = str(operation.get("group") or "").lower()
                 execution_type = str(operation.get("execution_type") or "").lower()
                 if group not in {"tp", "sl"} or execution_type not in {"market", "limit"}:
-                    raise ValueError("Place operations require group tp/sl and execution_type market/limit.")
+                    raise ValueError(
+                        "Place operations require group tp/sl and execution_type market/limit."
+                    )
                 item: dict[str, Any] = {
                     "kind": "place",
                     "group": group,
@@ -764,12 +780,14 @@ class MyFundedPerpsClient:
             elif kind == "cancel":
                 order_id = operation.get("order_id")
                 if not isinstance(order_id, str) or order_id not in seen_order_ids:
-                    raise ValueError("Cancel operations must reference an order in expected_orders.")
+                    raise ValueError(
+                        "Cancel operations must reference an order in expected_orders."
+                    )
                 normalized_operations.append({"kind": "cancel", "order_id": order_id})
             else:
                 raise ValueError(f"Unsupported MFP exit operation kind {kind!r}.")
 
-        for index, operation in enumerate(normalized_operations):
+        for operation in normalized_operations:
             pair_index = operation.get("oco_pair_with_operation_index")
             if pair_index is not None:
                 paired = normalized_operations[pair_index]
@@ -832,9 +850,7 @@ class MyFundedPerpsClient:
             raise ValueError("Supply take_profit_price and/or stop_loss_price; null removes a leg.")
         if not isinstance(replace_overlapping_exits, bool):
             raise ValueError("replace_overlapping_exits must be boolean.")
-        payload: dict[str, Any] = {
-            "replace_overlapping_exits": replace_overlapping_exits
-        }
+        payload: dict[str, Any] = {"replace_overlapping_exits": replace_overlapping_exits}
         if take_profit_price is not ...:
             payload["take_profit_price"] = (
                 None
@@ -898,11 +914,15 @@ class MyFundedPerpsClient:
         if expected_price is not None:
             numeric_values.append(expected_price)
         if any(isinstance(value, bool) for value in numeric_values):
-            raise ValueError("size, leverage, and expected_price must be numeric values, not booleans.")
+            raise ValueError(
+                "size, leverage, and expected_price must be numeric values, not booleans."
+            )
         try:
             numeric_values = [float(value) for value in numeric_values]
         except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError("size, leverage, and supplied expected_price must be numeric.") from exc
+            raise ValueError(
+                "size, leverage, and supplied expected_price must be numeric."
+            ) from exc
         if not all(math.isfinite(value) and value > 0 for value in numeric_values):
             raise ValueError(
                 "size, leverage, and any supplied expected_price must be finite and positive."
@@ -991,7 +1011,7 @@ class MyFundedPerpsClient:
                 recovery="manual_reconciliation",
             ) from exc
 
-    def create_order(
+    def create_order(  # noqa: C901
         self,
         market_id: str,
         side: str,
@@ -1082,9 +1102,7 @@ class MyFundedPerpsClient:
             else:
                 raise ValueError("limit orders require limit_price.")
         elif normalized_type == "chase":
-            payload["chase_offset"] = positive_option(
-                "chase_offset", "chaseOffset", "chase_offset"
-            )
+            payload["chase_offset"] = positive_option("chase_offset", "chaseOffset", "chase_offset")
         elif normalized_type in {"stop_market", "take_market", "take_profit"}:
             payload["trigger_price"] = positive_option(
                 "trigger_price", "triggerPrice", "trigger_price", "stopPrice", "stop_price"
@@ -1093,9 +1111,7 @@ class MyFundedPerpsClient:
             payload["trigger_price"] = positive_option(
                 "trigger_price", "triggerPrice", "trigger_price"
             )
-            payload["limit_price"] = positive_option(
-                "limit_price", "limitPrice", "limit_price"
-            )
+            payload["limit_price"] = positive_option("limit_price", "limitPrice", "limit_price")
         elif normalized_type == "conditional":
             payload["trigger_price"] = positive_option(
                 "trigger_price", "triggerPrice", "trigger_price"
@@ -1129,7 +1145,9 @@ class MyFundedPerpsClient:
             gtd = option("gtdExpiresAt", "gtd_expires_at")
             if payload.get("time_in_force") == "gtd":
                 if isinstance(gtd, bool):
-                    raise ValueError("gtd_expires_at must be a positive Unix millisecond timestamp.")
+                    raise ValueError(
+                        "gtd_expires_at must be a positive Unix millisecond timestamp."
+                    )
                 try:
                     gtd_value = int(gtd)
                 except (TypeError, ValueError, OverflowError) as exc:
@@ -1137,19 +1155,21 @@ class MyFundedPerpsClient:
                         "gtd_expires_at must be a positive Unix millisecond timestamp."
                     ) from exc
                 if gtd_value <= 0:
-                    raise ValueError("gtd_expires_at must be a positive Unix millisecond timestamp.")
+                    raise ValueError(
+                        "gtd_expires_at must be a positive Unix millisecond timestamp."
+                    )
                 payload["gtd_expires_at"] = gtd_value
             elif gtd is not None:
                 raise ValueError("gtd_expires_at is valid only with time_in_force='gtd'.")
-            marketable_ack = option(
-                "marketableLimitAcknowledged", "marketable_limit_acknowledged"
-            )
+            marketable_ack = option("marketableLimitAcknowledged", "marketable_limit_acknowledged")
             if marketable_ack is not None:
                 if not isinstance(marketable_ack, bool):
                     raise ValueError("marketable_limit_acknowledged must be boolean.")
                 payload["marketable_limit_acknowledged"] = marketable_ack
         elif option("timeInForce", "time_in_force", "gtdExpiresAt", "gtd_expires_at") is not None:
-            raise ValueError("time_in_force and gtd_expires_at are supported only for limit orders.")
+            raise ValueError(
+                "time_in_force and gtd_expires_at are supported only for limit orders."
+            )
 
         if normalized_type == "market":
             slippage = option("slippageToleranceBps", "slippage_tolerance_bps")
@@ -1165,7 +1185,12 @@ class MyFundedPerpsClient:
             raise ValueError("slippage_tolerance_bps is supported only for market orders.")
 
         attached_exit_types = {
-            "market", "limit", "stop_market", "stop_limit", "take_market", "take_limit"
+            "market",
+            "limit",
+            "stop_market",
+            "stop_limit",
+            "take_market",
+            "take_limit",
         }
         take_profit = option("takeProfitPrice", "take_profit_price")
         stop_loss = option("stopLossPrice", "stop_loss_price")
@@ -1175,8 +1200,10 @@ class MyFundedPerpsClient:
             value is not None for value in (take_profit, stop_loss, stop_loss_trail, replace_exits)
         ):
             raise ValueError("MFP chase orders cannot carry attached TP/SL.")
-        if any(value is not None for value in (take_profit, stop_loss, stop_loss_trail, replace_exits)):
-            if normalized_type not in attached_exit_types:
+        if (
+            any(value is not None for value in (take_profit, stop_loss, stop_loss_trail, replace_exits))
+            and normalized_type not in attached_exit_types
+        ):
                 raise ValueError(f"MFP {normalized_type} orders do not support attached TP/SL.")
         if take_profit is not None:
             payload["take_profit_price"] = positive_option(
@@ -1188,7 +1215,8 @@ class MyFundedPerpsClient:
             )
         if stop_loss_trail is not None:
             if not isinstance(stop_loss_trail, dict) or stop_loss_trail.get("unit") not in {
-                "percent", "price"
+                "percent",
+                "price",
             }:
                 raise ValueError("stop_loss_trail must contain unit='percent' or unit='price'.")
             try:
