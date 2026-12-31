@@ -769,12 +769,8 @@ class _MfpCcxtSurface:
         remaining_raw = raw.get("remaining_size", raw.get("remaining"))
         if remaining_raw is None and "initial_size" in raw and "size" in raw:
             remaining_raw = raw.get("size")
-        has_explicit_amount = any(
-            key in raw for key in ("initial_size", "original_size", "amount")
-        )
-        has_explicit_filled = any(
-            key in raw for key in ("filled_size", "filled", "executed_size")
-        )
+        has_explicit_amount = any(key in raw for key in ("initial_size", "original_size", "amount"))
+        has_explicit_filled = any(key in raw for key in ("filled_size", "filled", "executed_size"))
         try:
             filled = float(filled_raw or 0)
             if amount_raw is None and raw.get("size") is not None:
@@ -785,9 +781,7 @@ class _MfpCcxtSurface:
                 raise ValueError("order amount is missing")
             amount = float(amount_raw)
             if remaining_raw is None:
-                remaining_raw = (
-                    0 if raw_status == "filled" else max(0.0, amount - filled)
-                )
+                remaining_raw = 0 if raw_status == "filled" else max(0.0, amount - filled)
             remaining = float(remaining_raw)
         except (TypeError, ValueError, OverflowError) as exc:
             raise OperationalException(
@@ -836,9 +830,7 @@ class _MfpCcxtSurface:
             try:
                 normalized_fill_price = float(fill_price)
             except (TypeError, ValueError, OverflowError) as exc:
-                raise OperationalException(
-                    f"MFP order {order_id!r} has an invalid fill price."
-                ) from exc
+                raise OperationalException(f"MFP order {order_id!r} has an invalid fill price.") from exc
             if not math.isfinite(normalized_fill_price) or normalized_fill_price <= 0:
                 raise OperationalException(
                     f"MFP order {order_id!r} has an invalid fill price."
@@ -849,7 +841,7 @@ class _MfpCcxtSurface:
                 from datetime import datetime
 
                 timestamp = _position_timestamp_ms(raw["created_at"])
-            except (TypeError, ValueError, OverflowError):
+            except (TypeError, ValueError, OverflowError, OperationalException):
                 timestamp = None
 
         return {
