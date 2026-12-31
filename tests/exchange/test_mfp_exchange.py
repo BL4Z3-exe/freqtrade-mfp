@@ -962,6 +962,47 @@ def test_mfp_order_lifecycle_status_mapping_is_explicit(raw_status, expected_sta
             "size": "0.5",
             "fill_price": "65000",
         },
+        {
+            "id": "x",
+            "side": "buy",
+            "status": "filled",
+            "initial_size": "1",
+            "filled_size": "0",
+            "size": "1",
+            "fill_price": "65000",
+        },
+        {
+            "id": "x",
+            "side": "buy",
+            "status": "filled",
+            "initial_size": "1",
+            "filled_size": "0",
+            "size": "1",
+            "fill_price": "65000",
+            "position_size_after": "0.5",
+        },
+        {
+            "id": "x",
+            "side": "sell",
+            "status": "filled",
+            "initial_size": "1",
+            "filled_size": "0",
+            "size": "1",
+            "fill_price": "65000",
+            "reduce_only": True,
+            "position_size_after": "0.5",
+        },
+        {
+            "id": "x",
+            "side": "buy",
+            "status": "filled",
+            "initial_size": "1",
+            "filled_size": "0",
+            "size": "1",
+            "fill_price": "65000",
+            "position_size_before": "0",
+            "position_size_after": "0.5",
+        },
     ],
 )
 def test_mfp_order_normalization_rejects_unknown_or_invalid_lifecycle_data(raw):
@@ -971,6 +1012,27 @@ def test_mfp_order_normalization_rejects_unknown_or_invalid_lifecycle_data(raw):
 
     with pytest.raises(OperationalException):
         _MfpCcxtSurface._normalize_order(raw, {"symbol": "BTC/USDT:USDT"})
+
+
+def test_mfp_order_normalization_reconciles_position_delta_for_zero_filled_terminal_order():
+    order = _MfpCcxtSurface._normalize_order(
+        {
+            "id": "order-position-delta",
+            "side": "buy",
+            "status": "filled",
+            "initial_size": "0.001",
+            "filled_size": "0",
+            "size": "0.001",
+            "fill_price": "65000",
+            "position_size_before": "0.002",
+            "position_size_after": "0.003",
+        },
+        {"symbol": "BTC/USDT:USDT"},
+    )
+    assert order["amount"] == 0.001
+    assert order["filled"] == 0.001
+    assert order["remaining"] == 0
+    assert order["status"] == "closed"
 
 
 def test_mfp_cancel_order_rejects_non_object_acknowledgement():
