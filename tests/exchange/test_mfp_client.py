@@ -1,5 +1,7 @@
 from unittest.mock import Mock, patch
 
+import httpx
+
 import pytest
 
 from freqtrade.exchange import mfp_client as mfp_client_module
