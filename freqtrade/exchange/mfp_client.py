@@ -512,7 +512,13 @@ class MyFundedPerpsClient:
         numeric_values = [size, leverage]
         if expected_price is not None:
             numeric_values.append(expected_price)
-        if not all(math.isfinite(float(value)) and float(value) > 0 for value in numeric_values):
+        if any(isinstance(value, bool) for value in numeric_values):
+            raise ValueError("size, leverage, and expected_price must be numeric values, not booleans.")
+        try:
+            numeric_values = [float(value) for value in numeric_values]
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("size, leverage, and supplied expected_price must be numeric.") from exc
+        if not all(math.isfinite(value) and value > 0 for value in numeric_values):
             raise ValueError(
                 "size, leverage, and any supplied expected_price must be finite and positive."
             )
@@ -640,6 +646,8 @@ class MyFundedPerpsClient:
                 f"Unsupported MFP order type {normalized_type!r}; "
                 f"expected one of {', '.join(sorted(supported_types))}."
             )
+        if order_params is not None and not isinstance(order_params, dict):
+            raise ValueError("order_params must be an object.")
         options = order_params or {}
 
         def option(*names: str) -> Any:
@@ -650,6 +658,8 @@ class MyFundedPerpsClient:
 
         def positive_option(label: str, *names: str) -> float:
             raw = option(*names)
+            if isinstance(raw, bool):
+                raise ValueError(f"{label} must be numeric, not a boolean.")
             try:
                 value = float(raw)
             except (TypeError, ValueError, OverflowError) as exc:
