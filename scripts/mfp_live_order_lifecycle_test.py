@@ -57,6 +57,49 @@ def number(value: Any, label: str) -> float:
     return result
 
 
+def _order_quantity_evidence(
+    order: Any, expected_size: float, expected_position_after: float
+) -> bool:
+    """Require terminal status, requested quantity, fill price and position evidence."""
+    if not isinstance(order, dict):
+        return False
+    status = str(order.get("status") or "").lower()
+    if status not in {"filled", "closed", "completed", "fully_filled"}:
+        return False
+    raw_amount = order.get(
+        "initial_size", order.get("original_size", order.get("amount", order.get("size")))
+    )
+    raw_filled = order.get("filled_size", order.get("filled", order.get("executed_size")))
+    raw_price = order.get(
+        "fill_price", order.get("average_price", order.get("average", order.get("avg_fill_price")))
+    )
+    raw_after = order.get("position_size_after", order.get("positionSizeAfter"))
+    if raw_amount is None or raw_filled is None or raw_price is None or raw_after is None:
+        return False
+    try:
+        amount = float(raw_amount)
+        filled = float(raw_filled)
+        fill_price = float(raw_price)
+        position_after = float(raw_after)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    tolerance = max(1e-12, expected_size * 1e-8)
+    if not all(map(lambda value: value >= 0 and value < float("inf"), (
+        amount, filled, position_after
+    ))):
+        return False
+    if not fill_price > 0 or not fill_price < float("inf"):
+        return False
+    if abs(amount - expected_size) > tolerance:
+        return False
+    if abs(position_after - expected_position_after) > tolerance:
+        return False
+    # Some confirmed MFP terminal responses report filled_size=0 and retain
+    # size=initial_size. In that case the independent position snapshot is the
+    # execution evidence; a non-zero partial quantity must match exactly.
+    return abs(filled - expected_size) <= tolerance or abs(filled) <= tolerance
+
+
 def _select_account(client: MyFundedPerpsClient, requested_account: str | None) -> str:
     accounts = rows(client.get_accounts(), "accounts")
     selected = (
@@ -177,6 +220,15 @@ def _submit_and_confirm(
             "Order fill was not confirmed within 90 seconds. No close was attempted; "
             "check MFP order/position state manually. Do not rerun this workflow."
         )
+    report["entry_order_quantity_verified"] = _order_quantity_evidence(
+        final_order, SIZE, SIZE
+    )
+    if not report["entry_order_quantity_verified"]:
+        raise RuntimeError(
+            "MFP reported a terminal entry, but order quantity/fill-price/position-after "
+            "evidence did not prove exactly 0.001 BTC. Reconcile the account manually; "
+            "do not rerun this workflow."
+        )
 
 
 def _close_and_verify(
@@ -204,6 +256,8 @@ def _close_and_verify(
     position_size = number(position.get("size"), "position size")
     if not position_id or position_size > SIZE + max(step, SIZE * 0.001):
         raise RuntimeError("Position identity/size did not match this test; refusing close.")
+    entry_position_exact = abs(position_size - SIZE) <= max(1e-12, SIZE * 1e-8)
+    report["entry_position_quantity_verified"] = entry_position_exact
     working = rows(client.get_orders(account_id=account_id, status="working", limit=100), "orders")
     if working:
         raise RuntimeError("Working order remains after fill; refusing automatic close.")
@@ -226,6 +280,9 @@ def _close_and_verify(
         order_type="market",
     )
     report["close_response"] = unwrap(close_response)
+    report["close_order_quantity_verified"] = _order_quantity_evidence(
+        report["close_response"], position_size, 0.0
+    )
     for _ in range(18):
         remaining = rows(client.get_positions(account_id), "positions")
         if not any(str(item.get("id") or "") == position_id for item in remaining):
@@ -242,8 +299,19 @@ def _close_and_verify(
     )
     if final_orders:
         raise RuntimeError("Position closed, but working orders remain; inspect manually.")
-    report["final_open_positions"] = len(rows(client.get_positions(account_id), "positions"))
+    final_positions = rows(client.get_positions(account_id), "positions")
+    report["final_open_positions"] = len(final_positions)
     report["final_working_orders"] = 0
+    if final_positions:
+        raise RuntimeError("Account is not flat after close; inspect all positions manually.")
+    if not report.get("entry_position_quantity_verified"):
+        raise RuntimeError(
+            "The position was closed, but its entry size did not equal exactly 0.001 BTC."
+        )
+    if not report.get("close_order_quantity_verified"):
+        raise RuntimeError(
+            "The account is flat, but close-order quantity/fill evidence was inconsistent."
+        )
     report["verification"] = "PASS"
 
 
