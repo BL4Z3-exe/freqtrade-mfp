@@ -405,9 +405,7 @@ class MyFundedPerpsStream:
                     self.last_time = None
                 delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
                 attempt += 1
-                logger.warning(
-                    "MFP account stream closed (%s); retrying in %.1fs", exc, delay
-                )
+                logger.warning("MFP account stream closed (%s); retrying in %.1fs", exc, delay)
                 await asyncio.sleep(delay)
             except (WebSocketException, OSError) as exc:
                 self._socket = None
