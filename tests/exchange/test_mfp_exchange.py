@@ -275,14 +275,23 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     assert FakeStream.instances[0].history_count == 2
 
 
-def test_mfp_ordering_blocks_unverified_non_unit_contract_size():
-    import pytest
-
-    from freqtrade.exceptions import OperationalException
-
+def test_mfp_non_unit_contract_size_converts_contracts_to_market_units():
     class FakeClient:
         allow_order_submission = True
         account_id = "sandbox-account"
+        captured = None
+
+        def create_order(self, **kwargs):
+            self.captured = kwargs
+            return {
+                "id": "cme-order-1",
+                "status": "working",
+                "side": "buy",
+                "type": "limit",
+                "initial_size": "100",
+                "filled_size": "0",
+                "size": "100",
+            }
 
     surface = object.__new__(_MfpCcxtSurface)
     surface.client = FakeClient()
@@ -290,11 +299,73 @@ def test_mfp_ordering_blocks_unverified_non_unit_contract_size():
         "id": "cme|ES",
         "symbol": "ES/USD:USD",
         "active": True,
-        "info": {"contract_size": 50},
+        "contract": True,
+        "contractSize": 50,
+        "info": {"contract_size": 50, "size_step": 50, "min_size": 50},
+        "limits": {"leverage": {"max": 10}},
     }
     surface.market = lambda symbol: market
-    with pytest.raises(OperationalException, match="non-unit contract sizing"):
-        surface.create_order("ES/USD:USD", "market", "buy", 2, params={})
+    result = surface.create_order(
+        "ES/USD:USD", "limit", "buy", 2, 6025.25, params={}
+    )
+    assert surface.client.captured["size"] == 100
+    assert surface.client.captured["market_id"] == "cme|ES"
+    assert result["amount"] == 2
+    assert result["remaining"] == 2
+    assert result["status"] == "open"
+
+
+def test_mfp_non_unit_contract_size_converts_reduce_only_close_to_market_units():
+    class FakeClient:
+        allow_order_submission = True
+        account_id = "sandbox-account"
+        quoted_size = None
+        closed_size = None
+
+        def get_quote(self, market_id, side, size):
+            self.quoted_size = size
+            return {"data": {"mid": 6025.25}}
+
+        def close_position(self, position_id, expected_price, size=None, **kwargs):
+            self.closed_size = size
+            return {
+                "id": "cme-close-1",
+                "status": "filled",
+                "side": "sell",
+                "initial_size": str(size),
+                "filled_size": str(size),
+                "size": "0",
+                "fill_price": str(expected_price),
+                "reduce_only": True,
+            }
+
+    surface = object.__new__(_MfpCcxtSurface)
+    surface.client = FakeClient()
+    market = {
+        "id": "cme|ES",
+        "symbol": "ES/USD:USD",
+        "active": True,
+        "contractSize": 50,
+        "info": {"contract_size": 50, "size_step": 50, "min_size": 50},
+    }
+    surface.market = lambda symbol: market
+    surface.fetch_positions = lambda symbols: [
+        {
+            "id": "es-long",
+            "symbol": "ES/USD:USD",
+            "side": "long",
+            "contracts": 3,
+            "contractSize": 50,
+            "info": {"size": "150"},
+        }
+    ]
+    result = surface.create_order(
+        "ES/USD:USD", "market", "sell", 2, params={"reduceOnly": True}
+    )
+    assert surface.client.quoted_size == 100
+    assert surface.client.closed_size == 100
+    assert result["amount"] == 2
+    assert result["reduceOnly"] is True
 
 
 def test_reduce_only_close_uses_the_single_net_position():
