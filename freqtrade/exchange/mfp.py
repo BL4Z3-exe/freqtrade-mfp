@@ -19,6 +19,7 @@ from freqtrade.exchange.exchange import Exchange
 from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError, MyFundedPerpsClient
 from freqtrade.exchange.mfp_market_stream import MyFundedPerpsMarketStream
 from freqtrade.exchange.mfp_ohlcv import candle_events_to_ohlcv
+from freqtrade.exchange.mfp_stream import MyFundedPerpsAccountState, MyFundedPerpsStream
 
 
 logger = logging.getLogger(__name__)
@@ -460,11 +461,10 @@ class _MfpCcxtSurface:
             "info": account,
         }
 
-    def fetch_positions(
-        self, symbols: list[str] | None = None, params: dict | None = None
+    def normalize_positions(
+        self, rows: list[dict[str, Any]], symbols: list[str] | None = None
     ) -> list[dict]:
-        """Normalize the documented MFP one-way position schema for CCXT."""
-        rows = _strict_rows(self.client.get_positions(), "positions")
+        """Normalize already-retrieved MFP position rows into CCXT positions."""
         self.load_markets()
         output: list[dict[str, Any]] = []
         seen_market_ids: set[str] = set()
@@ -521,6 +521,14 @@ class _MfpCcxtSurface:
                         )
             output.append(_normalize_position_row(raw, market))
         return [position for position in output if symbols is None or position["symbol"] in symbols]
+
+    def fetch_positions(
+        self, symbols: list[str] | None = None, params: dict | None = None
+    ) -> list[dict]:
+        """Fetch and normalize the documented MFP one-way position schema."""
+        rows = _strict_rows(self.client.get_positions(), "positions")
+        return self.normalize_positions(rows, symbols)
+
 
     def fetch_ohlcv(
         self,
@@ -786,18 +794,11 @@ class _MfpCcxtSurface:
             raise OperationalException("MFP order response has no recognized market.")
         return self._normalize_order(raw, market)
 
-    def fetch_open_orders(
-        self,
-        symbol: str | None = None,
-        since: int | None = None,
-        limit: int | None = None,
-        params: dict | None = None,
+    def normalize_open_orders(
+        self, rows: list[dict[str, Any]], symbol: str | None = None
     ) -> list[dict]:
+        """Normalize working orders from REST or the account-stream cache."""
         self.load_markets()
-        rows = _strict_rows(
-            self.client.get_orders(account_id=self.client.account_id, status="working"),
-            "working orders",
-        )
         result = []
         for raw in rows:
             market = self.markets_by_id.get(str(raw.get("market_id") or ""))
@@ -811,6 +812,20 @@ class _MfpCcxtSurface:
                 if normalized["status"] == "open":
                     result.append(normalized)
         return result
+
+    def fetch_open_orders(
+        self,
+        symbol: str | None = None,
+        since: int | None = None,
+        limit: int | None = None,
+        params: dict | None = None,
+    ) -> list[dict]:
+        rows = _strict_rows(
+            self.client.get_orders(account_id=self.client.account_id, status="working"),
+            "working orders",
+        )
+        return self.normalize_open_orders(rows, symbol)
+
 
     def cancel_order(
         self, order_id: str, symbol: str | None = None, params: dict | None = None
@@ -1078,6 +1093,11 @@ class _MfpAsyncSurface:
         self._sync = _MfpCcxtSurface(config, async_mode=True)
         self._stream_lock = asyncio.Lock()
         self._stream: MyFundedPerpsMarketStream | None = None
+        self._account_stream_lock = asyncio.Lock()
+        self._account_stream: MyFundedPerpsStream | None = None
+        self._account_stream_task: asyncio.Task | None = None
+        self._account_state = MyFundedPerpsAccountState()
+        self._account_stream_ready = asyncio.Event()
         # Freqtrade probes these CCXT session attributes during shutdown.
         self.session = None
         self.socks_proxy_sessions = None
@@ -1092,7 +1112,66 @@ class _MfpAsyncSurface:
         if self._stream is not None:
             await self._stream.close()
             self._stream = None
+        if self._account_stream is not None:
+            self._account_stream.close()
+        if self._account_stream_task is not None:
+            self._account_stream_task.cancel()
+            try:
+                await self._account_stream_task
+            except asyncio.CancelledError:
+                pass
+            self._account_stream_task = None
+        self._account_stream = None
         self._sync.client.close()
+
+    async def _consume_account_stream(self) -> None:
+        stream = self._account_stream
+        if stream is None:
+            return
+        try:
+            async for frame in stream.events():
+                if not self._account_state.apply(frame):
+                    logger.warning(
+                        "MFP account stream state is stale; reconnecting for a complete snapshot."
+                    )
+                    self._account_stream_ready.clear()
+                    await stream.reconnect_fresh()
+                    self._account_state.reset()
+                    continue
+                if self._account_state.ready and not self._account_state.stale:
+                    self._account_stream_ready.set()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._account_state.stale = True
+            self._account_state.ready = False
+            self._account_stream_ready.clear()
+            logger.warning("MFP account stream stopped; REST fallback is active.", exc_info=True)
+
+    async def _ensure_account_stream(self) -> bool:
+        """Wait briefly for a complete stream snapshot; otherwise use REST."""
+        if self._account_state.is_fresh():
+            account_id = str(self._sync.client.account_id or "")
+            return bool(account_id and account_id in self._account_state.snapshot_accounts)
+        async with self._account_stream_lock:
+            if self._account_stream_task is None or self._account_stream_task.done():
+                self._account_state.reset()
+                self._account_stream_ready.clear()
+                self._account_stream = MyFundedPerpsStream(api_key=self._sync.client.api_key)
+                self._account_stream_task = asyncio.create_task(
+                    self._consume_account_stream(),
+                    name="mfp-account-stream",
+                )
+        try:
+            await asyncio.wait_for(self._account_stream_ready.wait(), timeout=8.0)
+        except asyncio.TimeoutError:
+            return False
+        account_id = str(self._sync.client.account_id or "")
+        return bool(
+            account_id
+            and account_id in self._account_state.snapshot_accounts
+            and self._account_state.is_fresh()
+        )
 
     async def load_markets(self, reload: bool = False, params: dict | None = None) -> dict:
         return await asyncio.to_thread(self._sync.load_markets, reload, params)
@@ -1114,6 +1193,10 @@ class _MfpAsyncSurface:
     async def fetch_positions(
         self, symbols: list[str] | None = None, params: dict | None = None
     ) -> list[dict]:
+        if await self._ensure_account_stream():
+            account_id = str(self._sync.client.account_id)
+            rows = self._account_state.open_positions(account_id)
+            return await asyncio.to_thread(self._sync.normalize_positions, rows, symbols)
         return await asyncio.to_thread(self._sync.fetch_positions, symbols, params)
 
     async def fetch_ohlcv(
@@ -1178,6 +1261,10 @@ class _MfpAsyncSurface:
         limit: int | None = None,
         params: dict | None = None,
     ) -> list[dict]:
+        if await self._ensure_account_stream():
+            account_id = str(self._sync.client.account_id)
+            rows = self._account_state.working_orders(account_id)
+            return await asyncio.to_thread(self._sync.normalize_open_orders, rows, symbol)
         return await asyncio.to_thread(self._sync.fetch_open_orders, symbol, since, limit, params)
 
     async def cancel_order(
