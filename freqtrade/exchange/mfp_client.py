@@ -149,7 +149,7 @@ class MyFundedPerpsClient:
             recovery = error.get("recovery")
             if (
                 recovery is None
-                and method.upper() in {"POST", "PATCH", "DELETE"}
+                and method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
                 and exc.response.status_code >= 500
             ):
                 # A server error after a mutation may have occurred after the
@@ -167,7 +167,7 @@ class MyFundedPerpsClient:
         except httpx.HTTPError as exc:
             # A transport failure during a write has an unknown outcome. Never
             # silently retry it with a fresh idempotency key.
-            recovery = "check_status" if method.upper() in {"POST", "PATCH", "DELETE"} else None
+            recovery = "check_status" if method.upper() in {"POST", "PUT", "PATCH", "DELETE"} else None
             raise MyFundedPerpsAPIError(
                 f"MFP transport error for {path}: {exc}",
                 recovery=recovery,
@@ -332,70 +332,134 @@ class MyFundedPerpsClient:
     def close_position(
         self,
         position_id: str,
-        expected_price: float,
+        expected_price: float | None,
         size: float | None = None,
         idempotency_key: str | None = None,
         client_order_id: str | None = None,
         order_type: str = "market",
+        order_params: dict[str, Any] | None = None,
     ) -> Any:
-        """Close a position using a fresh expected price; omit size for a full close."""
+        """Close one MFP position with a market, limit, or external conditional order."""
         if not self.allow_order_submission:
             raise RuntimeError("Position changes are disabled until explicitly enabled.")
-        if not math.isfinite(float(expected_price)) or float(expected_price) <= 0:
-            raise ValueError("Position close expected_price must be finite and positive.")
+        if not position_id:
+            raise ValueError("position_id is required.")
         if size is not None and (not math.isfinite(float(size)) or float(size) <= 0):
             raise ValueError("Position close size must be finite and positive.")
-        if order_type != "market":
-            raise ValueError("Only market position closes are currently supported.")
-        stable_client_order_id = client_order_id or str(uuid4())
+        normalized_type = str(order_type or "market").lower()
+        if normalized_type not in {"market", "limit", "conditional"}:
+            raise ValueError("MFP position closes support market, limit, or conditional orders.")
+        options = order_params or {}
         payload: dict[str, Any] = {
-            "type": order_type,
-            "expected_price": float(expected_price),
-            "client_order_id": stable_client_order_id,
+            "type": normalized_type,
+            "client_order_id": client_order_id or str(uuid4()),
         }
         if size is not None:
             payload["size"] = float(size)
-        try:
-            return self._request(
-                "POST",
-                f"/v1/positions/{position_id}/close",
-                payload=payload,
-                idempotency_key=idempotency_key or str(uuid4()),
-            )
-        except MyFundedPerpsAPIError as exc:
-            if exc.recovery != "check_status":
-                raise
-            # The close endpoint creates an order. Recover it by the stable
-            # client id instead of ever repeating a possibly accepted close.
+
+        if normalized_type == "market":
+            if expected_price is None or not math.isfinite(float(expected_price)) or float(expected_price) <= 0:
+                raise ValueError("Market position close expected_price must be finite and positive.")
+            payload["expected_price"] = float(expected_price)
+            slippage = options.get("slippageToleranceBps", options.get("slippage_tolerance_bps"))
+            if slippage is not None:
+                try:
+                    slippage_value = float(slippage)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("slippage_tolerance_bps must be finite and positive.") from exc
+                if not math.isfinite(slippage_value) or slippage_value <= 0:
+                    raise ValueError("slippage_tolerance_bps must be finite and positive.")
+                payload["slippage_tolerance_bps"] = slippage_value
+        elif normalized_type == "limit":
+            raw_limit = options.get("limitPrice", options.get("limit_price", expected_price))
             try:
-                recovered = self.get_orders(client_order_id=stable_client_order_id)
-            except MyFundedPerpsAPIError as lookup_exc:
-                raise MyFundedPerpsAPIError(
-                    "MFP position-close outcome is unknown and read-only order "
-                    "reconciliation failed. Manual reconciliation is required.",
-                    recovery="manual_reconciliation",
-                ) from lookup_exc
-            rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
-            if isinstance(rows, dict):
-                rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
-            matches = (
-                [
-                    row
-                    for row in rows
+                limit_price = float(raw_limit)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("limit close requires a finite positive limit_price.") from exc
+            if not math.isfinite(limit_price) or limit_price <= 0:
+                raise ValueError("limit close requires a finite positive limit_price.")
+            payload["limit_price"] = limit_price
+            tif = options.get("timeInForce", options.get("time_in_force"))
+            if tif is not None:
+                tif = str(tif).lower()
+                if tif not in {"gtc", "ioc", "fok", "gtd"}:
+                    raise ValueError("time_in_force must be gtc, ioc, fok, or gtd.")
+                payload["time_in_force"] = tif
+            gtd = options.get("gtdExpiresAt", options.get("gtd_expires_at"))
+            if payload.get("time_in_force") == "gtd":
+                try:
+                    gtd_value = int(gtd)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("GTD limit close requires gtd_expires_at.") from exc
+                if gtd_value <= 0:
+                    raise ValueError("GTD limit close requires a positive gtd_expires_at.")
+                payload["gtd_expires_at"] = gtd_value
+            elif gtd is not None:
+                raise ValueError("gtd_expires_at requires time_in_force='gtd'.")
+        else:
+            raw_trigger = options.get("triggerPrice", options.get("trigger_price"))
+            try:
+                trigger_price = float(raw_trigger)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Conditional close requires a positive trigger_price.") from exc
+            if not math.isfinite(trigger_price) or trigger_price <= 0:
+                raise ValueError("Conditional close requires a positive trigger_price.")
+            trigger_market_id = options.get("triggerMarketId", options.get("trigger_market_id"))
+            trigger_direction = options.get("triggerDirection", options.get("trigger_direction"))
+            if not isinstance(trigger_market_id, str) or not trigger_market_id.strip():
+                raise ValueError("Conditional close requires trigger_market_id.")
+            if not isinstance(trigger_direction, str) or not trigger_direction.strip():
+                raise ValueError("Conditional close requires trigger_direction.")
+            payload.update(
+                {
+                    "trigger_price": trigger_price,
+                    "trigger_market_id": trigger_market_id,
+                    "trigger_direction": trigger_direction,
+                }
+            )
+
+        account_id = self.account_id
+        if not account_id:
+            raise ValueError("MFP_ACCOUNT_ID is required to enforce account trading policy.")
+        stable_client_order_id = str(payload["client_order_id"])
+        with self._order_submission_slot(account_id, opening=False) as mark_attempt:
+            mark_attempt()
+            try:
+                return self._request(
+                    "POST",
+                    f"/v1/positions/{position_id}/close",
+                    payload=payload,
+                    idempotency_key=idempotency_key or str(uuid4()),
+                )
+            except MyFundedPerpsAPIError as exc:
+                if exc.recovery != "check_status":
+                    raise
+                # The close endpoint creates an order. Recover it by the stable
+                # client id instead of ever repeating a possibly accepted close.
+                try:
+                    recovered = self.get_orders(client_order_id=stable_client_order_id)
+                except MyFundedPerpsAPIError as lookup_exc:
+                    raise MyFundedPerpsAPIError(
+                        "MFP position-close outcome is unknown and read-only order "
+                        "reconciliation failed. Manual reconciliation is required.",
+                        recovery="manual_reconciliation",
+                    ) from lookup_exc
+                rows = recovered.get("data", recovered) if isinstance(recovered, dict) else recovered
+                if isinstance(rows, dict):
+                    rows = rows.get("orders", rows.get("items", rows.get("results", [rows])))
+                matches = [
+                    row for row in rows
                     if isinstance(row, dict)
                     and str(row.get("client_order_id") or row.get("clientOrderId") or "")
                     == stable_client_order_id
-                ]
-                if isinstance(rows, list)
-                else []
-            )
-            if len(matches) == 1:
-                return {"data": matches[0]}
-            raise MyFundedPerpsAPIError(
-                "MFP position-close outcome is unknown; no unique order was found "
-                "by client_order_id. Do not retry until order history is reconciled.",
-                recovery="manual_reconciliation",
-            ) from exc
+                ] if isinstance(rows, list) else []
+                if len(matches) == 1:
+                    return {"data": matches[0]}
+                raise MyFundedPerpsAPIError(
+                    "MFP position-close outcome is unknown; no unique order was found "
+                    "by client_order_id. Manual reconciliation is required.",
+                    recovery="manual_reconciliation",
+                ) from exc
 
     def cancel_order(self, order_id: str, idempotency_key: str | None = None) -> Any:
         """Cancel a working order; disabled unless trading is opted in."""
