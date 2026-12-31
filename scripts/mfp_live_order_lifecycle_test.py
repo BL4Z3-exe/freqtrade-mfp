@@ -114,7 +114,7 @@ def _select_account(client: MyFundedPerpsClient, requested_account: str | None) 
 
 def _validate_preflight(
     client: MyFundedPerpsClient, account_id: str, report: dict[str, Any]
-) -> tuple[float, float]:
+) -> float:
     market_rows = rows(client.get_markets(account_id), "markets")
     markets = [
         market
@@ -160,7 +160,7 @@ def _validate_preflight(
         "existing_positions": 0,
         "existing_working_orders": 0,
     }
-    return step, mid
+    return mid
 
 
 def _submit_and_confirm(
@@ -229,7 +229,6 @@ def _close_and_verify(
     client: MyFundedPerpsClient,
     account_id: str,
     close_order_id: str,
-    step: float,
     report: dict[str, Any],
 ) -> None:
     positions = rows(client.get_positions(account_id), "positions")
@@ -340,9 +339,9 @@ def main() -> int:
     ) as client:
         account_id = _select_account(client, requested_account)
         report["account_id"] = account_id
-        step, mid = _validate_preflight(client, account_id, report)
+        mid = _validate_preflight(client, account_id, report)
         _submit_and_confirm(client, account_id, client_order_id, mid, report)
-        _close_and_verify(client, account_id, close_order_id, step, report)
+        _close_and_verify(client, account_id, close_order_id, report)
     print(json.dumps(report, indent=2, default=str))
     return 0
 
