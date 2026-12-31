@@ -517,7 +517,14 @@ class _MfpCcxtSurface:
         return asyncio.run(load())
 
     def _create_reduce_only_order(
-        self, symbol: str, side: str, amount: float, params: dict, market: dict
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        params: dict,
+        market: dict,
+        order_type: str = "market",
+        price: float | None = None,
     ) -> dict:
         positions = self.fetch_positions([symbol])
         market_positions = [position for position in positions if position.get("symbol") == symbol]
@@ -546,18 +553,27 @@ class _MfpCcxtSurface:
             raise OperationalException(
                 f"Requested MFP close size {close_size} exceeds open position size {position_size}."
             )
-        quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
-        if not isinstance(quote, dict):
-            raise OperationalException("MFP close quote response is invalid.")
-        expected_price_raw = quote.get("mid")
-        if expected_price_raw is None:
-            raise OperationalException("MFP close quote is missing a valid midpoint.")
-        try:
-            expected_price = float(expected_price_raw)
-        except (TypeError, ValueError) as exc:
-            raise OperationalException("MFP close quote midpoint is not numeric.") from exc
-        if not math.isfinite(expected_price) or expected_price <= 0:
-            raise OperationalException("MFP close quote midpoint is invalid.")
+        normalized_type = str(order_type).lower()
+        expected_price: float | None = price
+        if normalized_type == "market":
+            quote = _unwrap(self.client.get_quote(market["id"], side.lower(), close_size))
+            if not isinstance(quote, dict):
+                raise OperationalException("MFP close quote response is invalid.")
+            expected_price_raw = quote.get("mid")
+            if expected_price_raw is None:
+                raise OperationalException("MFP close quote is missing a valid midpoint.")
+            try:
+                expected_price = float(expected_price_raw)
+            except (TypeError, ValueError) as exc:
+                raise OperationalException("MFP close quote midpoint is not numeric.") from exc
+            if not math.isfinite(expected_price) or expected_price <= 0:
+                raise OperationalException("MFP close quote midpoint is invalid.")
+        if normalized_type == "conditional":
+            trigger_market_id = params.get("triggerMarketId", params.get("trigger_market_id"))
+            if trigger_market_id == market["id"]:
+                raise OperationalException(
+                    "MFP conditional close trigger_market_id must differ from the execution market."
+                )
         return _unwrap(
             self.client.close_position(
                 str(position["id"]),
@@ -565,6 +581,8 @@ class _MfpCcxtSurface:
                 size=close_size,
                 idempotency_key=params.get("idempotencyKey"),
                 client_order_id=params.get("clientOrderId"),
+                order_type=normalized_type,
+                order_params=params,
             )
         )
 
@@ -647,8 +665,16 @@ class _MfpCcxtSurface:
             raise OperationalException(f"MFP has disabled trading for {symbol}.")
         if side.lower() not in {"buy", "sell"}:
             raise OperationalException(f"Unsupported MFP order side: {side!r}.")
-        if is_reduce_only and normalized_order_type == "market":
-            response = self._create_reduce_only_order(symbol, side, amount, params, market)
+        if is_reduce_only and normalized_order_type in {"market", "limit", "conditional"}:
+            response = self._create_reduce_only_order(
+                symbol,
+                side,
+                amount,
+                params,
+                market,
+                order_type=normalized_order_type,
+                price=price,
+            )
         else:
             response = self._create_open_order(
                 normalized_order_type, side, amount, price, params, market, account_id
