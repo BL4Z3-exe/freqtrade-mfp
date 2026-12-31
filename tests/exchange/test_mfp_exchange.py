@@ -1729,9 +1729,9 @@ def test_mfp_adapter_maps_ccxt_edit_order_amount_to_market_units():
 
 
 def test_mfp_adapter_exposes_edit_order_capability_and_rejects_chase():
-    from freqtrade.exchange.mfp import Mfp
+    from freqtrade.exchange.mfp import _MfpCcxtSurface
 
-    assert Mfp.has["editOrder"] is True
+    assert _MfpCcxtSurface.has["editOrder"] is True
     surface = object.__new__(_MfpCcxtSurface)
     surface.market = lambda symbol: {"id": "binance|BTCUSDT", "contractSize": 1}
     with pytest.raises(OperationalException, match="chase orders cannot be modified"):
