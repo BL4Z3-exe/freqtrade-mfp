@@ -531,8 +531,9 @@ class MyFundedPerpsClient:
             "leverage": float(leverage),
             "margin_mode": margin_mode,
             "client_order_id": stable_client_order_id,
-            "type": normalized_type,
         }
+        if normalized_type != "market":
+            payload["type"] = normalized_type
 
         if normalized_type == "market":
             payload["expected_price"] = self._fresh_expected_price(market_id, side, size)
