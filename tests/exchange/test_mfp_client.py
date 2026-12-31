@@ -992,3 +992,175 @@ def test_policy_cache_is_event_refreshed_not_timer_polled(monkeypatch):
             pass
         assert transport.request.call_count == 2
         client.close()
+
+
+def test_position_exit_orders_submit_atomic_oco_batch_with_snapshot_and_idempotency():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _policy_response(cooldown_ms=0),
+            _response({"data": {"position_id": "position-1", "operations": []}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-exits",
+            allow_order_submission=True,
+        )
+        client.set_position_exit_orders(
+            "position-1",
+            expected_position_size=0.01,
+            expected_orders=[],
+            operations=[
+                {
+                    "kind": "place",
+                    "group": "tp",
+                    "execution_type": "market",
+                    "price": 120000,
+                    "size": 0.01,
+                    "oco_pair_with_operation_index": 1,
+                },
+                {
+                    "kind": "place",
+                    "group": "sl",
+                    "execution_type": "market",
+                    "price": 110000,
+                    "size": 0.01,
+                    "oco_pair_with_operation_index": 0,
+                },
+            ],
+            idempotency_key="exit-batch-1",
+        )
+        _, put_call = transport.request.call_args_list
+        assert put_call.args[:2] == ("PUT", "/v1/positions/position-1/exit-orders")
+        assert put_call.kwargs["headers"] == {"Idempotency-Key": "exit-batch-1"}
+        assert put_call.kwargs["json"] == {
+            "expected_position_size": 0.01,
+            "expected_orders": [],
+            "operations": [
+                {
+                    "kind": "place",
+                    "group": "tp",
+                    "execution_type": "market",
+                    "price": 120000.0,
+                    "size": 0.01,
+                    "oco_pair_with_operation_index": 1,
+                },
+                {
+                    "kind": "place",
+                    "group": "sl",
+                    "execution_type": "market",
+                    "price": 110000.0,
+                    "size": 0.01,
+                    "oco_pair_with_operation_index": 0,
+                },
+            ],
+        }
+        client.close()
+
+
+def test_position_exit_orders_validate_snapshot_references_before_write():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-exit-validation",
+            allow_order_submission=True,
+        )
+        with pytest.raises(ValueError, match="reference an order in expected_orders"):
+            client.set_position_exit_orders(
+                "position-1",
+                0.01,
+                [],
+                [{"kind": "cancel", "order_id": "unknown-order"}],
+            )
+        with pytest.raises(ValueError, match="between 0.10 and 20"):
+            client.set_position_exit_orders(
+                "position-1",
+                0.01,
+                [],
+                [
+                    {
+                        "kind": "place",
+                        "group": "sl",
+                        "execution_type": "market",
+                        "price": 110000,
+                        "size": 0.01,
+                        "trail": {"unit": "percent", "value": 25},
+                    }
+                ],
+            )
+        assert transport.request.call_count == 0
+        client.close()
+
+
+def test_attached_exits_support_explicit_null_removal_and_replacement():
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [
+            _policy_response(),
+            _response({"data": {"id": "entry-1"}}),
+        ]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-attached-exits",
+            allow_order_submission=True,
+        )
+        client.set_attached_exits(
+            "entry-1",
+            take_profit_price=None,
+            stop_loss_price=48000,
+            replace_overlapping_exits=True,
+            idempotency_key="attached-exit-1",
+        )
+        _, put_call = transport.request.call_args_list
+        assert put_call.args[:2] == ("PUT", "/v1/orders/entry-1/attached-exits")
+        assert put_call.kwargs["headers"] == {"Idempotency-Key": "attached-exit-1"}
+        assert put_call.kwargs["json"] == {
+            "take_profit_price": None,
+            "stop_loss_price": 48000.0,
+            "replace_overlapping_exits": True,
+        }
+        client.close()
+
+
+def test_position_exit_stale_snapshot_conflict_is_not_replayed():
+    response = Mock()
+    response.content = b'{"error":{"code":"stale_snapshot","message":"snapshot changed"}}'
+    response.json.return_value = {
+        "error": {"code": "stale_snapshot", "message": "snapshot changed"}
+    }
+    response.status_code = 409
+    response.text = "snapshot changed"
+    response.headers = {}
+    response.raise_for_status.side_effect = httpx.HTTPStatusError(
+        "conflict", request=Mock(), response=response
+    )
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        transport.request.side_effect = [_policy_response(), response]
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-stale-exits",
+            allow_order_submission=True,
+        )
+        with pytest.raises(Exception, match="409"):
+            client.set_position_exit_orders(
+                "position-1",
+                0.01,
+                [],
+                [
+                    {
+                        "kind": "place",
+                        "group": "tp",
+                        "execution_type": "market",
+                        "price": 120000,
+                        "size": 0.01,
+                    }
+                ],
+            )
+        assert transport.request.call_count == 2
+        assert transport.request.call_args_list[-1].args[:2] == (
+            "PUT",
+            "/v1/positions/position-1/exit-orders",
+        )
+        client.close()
