@@ -14,8 +14,9 @@ Implemented:
   orders, and effective trading-policy reads.
 - Guarded order submission, cancellation/modification, and position close
   methods. All mutations are disabled by default.
-- Fresh MFP execution quote before order submission; the returned midpoint is
-  used as `expected_price`.
+- Fresh sized MFP execution quote before market-order submission; the returned
+  midpoint is used as `expected_price`. Limit and conditional orders use their
+  explicit validated price/trigger fields instead of an unnecessary market quote.
 - Authenticated account WebSocket with snapshot/resync state, sequence-gap detection, resume cursor, reconnect/backoff, and REST fallback.
 - Official MFP market-data WebSocket client:
   - Bearer-authenticated connection with permessage-deflate compression.
