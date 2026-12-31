@@ -1,7 +1,6 @@
 from unittest.mock import Mock, patch
 
 import httpx
-
 import pytest
 
 from freqtrade.exchange import mfp_client as mfp_client_module
@@ -21,12 +20,14 @@ def _response(payload):
 
 
 def _policy_response(cooldown_ms=0, **policy_fields):
-    return _response({
-        "data": {
-            "limits": {"order_cooldown_ms": cooldown_ms},
-            **policy_fields,
+    return _response(
+        {
+            "data": {
+                "limits": {"order_cooldown_ms": cooldown_ms},
+                **policy_fields,
+            }
         }
-    })
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -593,6 +594,7 @@ def test_mfp_api_errors_follow_ccxt_exchange_error_hierarchy():
     assert isinstance(error, ccxt.ExchangeError)
     assert error.status_code == 503
 
+
 def test_limit_order_maps_limit_price_gtd_and_attached_exits_without_market_quote():
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
@@ -749,6 +751,7 @@ def test_chase_order_rejects_attached_exits_before_write():
         assert transport.request.call_count == 0
         client.close()
 
+
 def test_account_policy_blocks_manual_trading_before_market_quote_or_write():
     from freqtrade.exchange.mfp_client import MyFundedPerpsAPIError
 
@@ -827,9 +830,7 @@ def test_invalid_account_order_cooldown_fails_closed():
 
     with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
         transport = client_cls.return_value
-        transport.request.return_value = _response(
-            {"data": {"limits": {"order_cooldown_ms": -1}}}
-        )
+        transport.request.return_value = _response({"data": {"limits": {"order_cooldown_ms": -1}}})
         client = MyFundedPerpsClient(
             api_key="fp_test_example",
             account_id="account-invalid-cooldown",
@@ -839,6 +840,7 @@ def test_invalid_account_order_cooldown_fails_closed():
             with client._order_submission_slot("account-invalid-cooldown", opening=True):
                 pytest.fail("Invalid policy must not permit an order attempt.")
         client.close()
+
 
 @pytest.mark.parametrize(
     "kwargs,match",
@@ -881,9 +883,7 @@ def test_copy_follower_lock_blocks_manual_entries_and_exits():
         )
         for opening in (True, False):
             with pytest.raises(MyFundedPerpsAPIError, match="follower lock"):
-                with client._order_submission_slot(
-                    "account-copy-follower-locked", opening=opening
-                ):
+                with client._order_submission_slot("account-copy-follower-locked", opening=opening):
                     pytest.fail("A locked copy follower must not accept manual orders.")
         assert transport.request.call_count == 1
         client.close()
@@ -1075,7 +1075,7 @@ def test_position_exit_orders_validate_snapshot_references_before_write():
                 [],
                 [{"kind": "cancel", "order_id": "unknown-order"}],
             )
-        with pytest.raises(ValueError, match="between 0.10 and 20"):
+        with pytest.raises(ValueError, match=r"between 0\.10 and 20"):
             client.set_position_exit_orders(
                 "position-1",
                 0.01,
