@@ -1734,6 +1734,7 @@ def test_mfp_adapter_maps_ccxt_edit_order_amount_to_market_units():
 
 
 def test_mfp_adapter_exposes_edit_order_capability_and_rejects_chase():
+    from freqtrade.exceptions import OperationalException
     from freqtrade.exchange.mfp import _MfpCcxtSurface
 
     assert _MfpCcxtSurface.has["editOrder"] is True
