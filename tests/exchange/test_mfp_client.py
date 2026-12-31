@@ -1461,8 +1461,7 @@ def test_get_quota_is_shared_across_client_instances(monkeypatch):
         # Each client must then wait for one slot to expire, proving both
         # instances observe the same process-wide request history.
         mfp_client_module._API_GET_REQUESTS[state_key] = deque(
-            clock[0] - age
-            for age in range(59, 4, -1)
+            clock[0] - age for age in range(59, 4, -1)
         )
     client_one._wait_for_get_quota()
     client_two._wait_for_get_quota()
