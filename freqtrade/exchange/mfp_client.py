@@ -518,7 +518,11 @@ class MyFundedPerpsClient:
             raise RuntimeError("Position changes are disabled until explicitly enabled.")
         if not position_id:
             raise ValueError("position_id is required.")
-        if size is not None and (not math.isfinite(float(size)) or float(size) <= 0):
+        if size is not None and (
+            isinstance(size, bool)
+            or not math.isfinite(float(size))
+            or float(size) <= 0
+        ):
             raise ValueError("Position close size must be finite and positive.")
         normalized_type = str(order_type or "market").lower()
         if normalized_type not in {"market", "limit", "conditional"}:
@@ -532,7 +536,12 @@ class MyFundedPerpsClient:
             payload["size"] = float(size)
 
         if normalized_type == "market":
-            if expected_price is None or not math.isfinite(float(expected_price)) or float(expected_price) <= 0:
+            if (
+                expected_price is None
+                or isinstance(expected_price, bool)
+                or not math.isfinite(float(expected_price))
+                or float(expected_price) <= 0
+            ):
                 raise ValueError("Market position close expected_price must be finite and positive.")
             payload["expected_price"] = float(expected_price)
             slippage = options.get("slippageToleranceBps", options.get("slippage_tolerance_bps"))
@@ -546,6 +555,8 @@ class MyFundedPerpsClient:
                 payload["slippage_tolerance_bps"] = slippage_value
         elif normalized_type == "limit":
             raw_limit = options.get("limitPrice", options.get("limit_price", expected_price))
+            if isinstance(raw_limit, bool):
+                raise ValueError("limit close requires a finite positive limit_price.")
             try:
                 limit_price = float(raw_limit)
             except (TypeError, ValueError, OverflowError) as exc:
@@ -563,6 +574,8 @@ class MyFundedPerpsClient:
                     payload["time_in_force"] = tif
             gtd = options.get("gtdExpiresAt", options.get("gtd_expires_at"))
             if payload.get("time_in_force") == "gtd":
+                if isinstance(gtd, bool):
+                    raise ValueError("GTD limit close requires a positive gtd_expires_at.")
                 try:
                     gtd_value = int(gtd)
                 except (TypeError, ValueError, OverflowError) as exc:
@@ -574,6 +587,8 @@ class MyFundedPerpsClient:
                 raise ValueError("gtd_expires_at requires time_in_force='gtd'.")
         else:
             raw_trigger = options.get("triggerPrice", options.get("trigger_price"))
+            if isinstance(raw_trigger, bool):
+                raise ValueError("Conditional close requires a positive trigger_price.")
             try:
                 trigger_price = float(raw_trigger)
             except (TypeError, ValueError, OverflowError) as exc:
@@ -721,8 +736,16 @@ class MyFundedPerpsClient:
                     ):
                         raise ValueError("trail must contain unit='percent' or unit='price'.")
                     trail_value = self._positive_exit_value(trail.get("value"), "trail value")
-                    if trail["unit"] == "percent" and not 0.1 <= trail_value <= 20:
-                        raise ValueError("Percent trailing-stop distance must be between 0.10 and 20.")
+                    if trail["unit"] == "percent" and (
+                        not 0.1 <= trail_value <= 20
+                        or not math.isclose(
+                            trail_value * 100, round(trail_value * 100), abs_tol=1e-8
+                        )
+                    ):
+                        raise ValueError(
+                            "Percent trailing-stop distance must be between 0.10 and 20 "
+                            "with at most two decimal places."
+                        )
                     item["trail"] = {"unit": trail["unit"], "value": trail_value}
                 normalized_operations.append(item)
             elif kind == "modify":
