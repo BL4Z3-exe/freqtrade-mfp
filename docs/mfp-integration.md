@@ -12,8 +12,9 @@ Implemented:
 - REST authentication with environment selection from `fp_test_` / `fp_live_`.
 - Market catalogue, account, account risk snapshot, execution quote, positions,
   orders, and effective trading-policy reads.
-- Guarded order submission, cancellation/modification, and position close
-  methods. All mutations are disabled by default.
+- Guarded order submission, edit, cancellation, position close, attached-exit
+  changes, and atomic position-exit batch methods. All mutations are disabled
+  by default.
 - Fresh sized MFP execution quote before market-order submission; the returned
   midpoint is used as `expected_price`. Limit and conditional orders use their
   explicit validated price/trigger fields instead of an unnecessary market quote.
@@ -43,9 +44,13 @@ Implemented in the initial adapter:
   `exchange.mfp_allow_order_submission: true` setting. The default is false.
 
 Still requires additional validation before autonomous live use:
-- Real MFP mutation outcomes (market entry, cancellation, and position close)
-  have not been exercised in this audit. Mocked tests prove adapter logic, not
-  live venue execution; any live mutation test requires fresh, specific approval.
+- A previous separately approved live lifecycle run (workflow
+  `53003218911`, commit `97c2c961...`) exercised one 0.001 BTC market entry,
+  position detection, reduce-only full close, and final flat-account check.
+  That run predates the current hardening commits; the current revision's new
+  order, edit, exit-batch, stream, and stoploss paths are validated with mocks
+  and CI, not additional live writes. Further live mutation validation requires
+  fresh, specific approval.
 - Native market, limit, chase, stop-market, stop-limit, take-market, take-limit,
   take-profit, and external conditional order payloads are mapped with
   pre-submission field validation. Position-scoped market/limit/conditional
@@ -55,10 +60,13 @@ Still requires additional validation before autonomous live use:
   catalogue precision, order placement, normalized orders, positions, and
   position closes. Lot step, min/max size, and effective leverage are checked
   before a write.
-- Account trading-policy reads guard manual-trading blocks, opening-exposure
-  restrictions, and per-account order cooldown. MFP remains authoritative for
-  all additional challenge/risk limits; local preflight does not replace
-  server-side enforcement.
+- Account-policy preflight is cached per account and refreshed from account
+  stream events or after relevant rejections. It enforces manual-trading and
+  copy-follower locks, reduce-only restrictions, copy-scope restrictions,
+  platform/category trading halts, and per-account cooldown. Competition
+  windows/allowlists, balances, notional/exposure caps, trade-count windows,
+  current margin, and fill-time conditions remain server-authoritative; a
+  permissive preflight never guarantees acceptance.
 - Persistent candle subscriptions, resume/reconnect, live-over-history
   same-bar merging, bounded caches, and history request rate coordination are
   implemented. CI and mocked recovery tests are still required before
@@ -84,7 +92,9 @@ v1 reference:
 | `GET /v1/orders/{order_id}` | Direct order lookup | Implemented; avoids searching a bounded recent-order page |
 | `POST /v1/orders` | Entry and native limit/chase/stop/take/conditional types, attached TP/SL | Mapped with validation, policy preflight, and ambiguous-write reconciliation |
 | `DELETE /v1/orders/{order_id}` | Cancel working order | Client and adapter methods implemented |
-| `PATCH /v1/orders/{order_id}` | Modify working order | Client method only; not exposed through Freqtrade order management |
+| `PATCH /v1/orders/{order_id}` | Edit working-order price and/or size | Exposed through CCXT-shaped `edit_order`; chase orders are rejected because MFP does not permit editing them |
+| `PUT /v1/orders/{order_id}/attached-exits` | Add, change, or remove attached TP/SL legs | Client and adapter methods implemented with null-removal and explicit overlap acknowledgement |
+| `PUT /v1/positions/{position_id}/exit-orders` | Atomic TP/SL placement, modification, cancellation, and OCO pairing | Client and adapter methods implemented with expected-position/order snapshots; stale-snapshot conflicts are surfaced without replay |
 
 The official order schema uses `initial_size` for original quantity,
 `filled_size` for executed quantity, `size` for the amount still left to fill
@@ -106,9 +116,11 @@ market-order lifecycle:
   non-negative filled and remaining quantities, and rejects impossible
   working states. MFP's canonical `initial_size`, `filled_size`, and residual
   `size` are preserved; legacy residual-size responses are handled separately.
-- A filled terminal response with stale zero `filled_size` is accepted as
-  complete only when MFP also supplies execution-price evidence (or the
-  legacy response omits the canonical amount/fill fields).
+- A terminal `filled` response with zero `filled_size` is not inferred from
+  status or price alone. It requires positive fill-price evidence plus a
+  consistent MFP `position_size_after` transition; where before/after values
+  are both present, their absolute size delta must equal the original order
+  quantity. A non-zero remainder or contradictory evidence fails closed.
 - Missing order IDs, unsupported statuses/sides, malformed collection
   responses, unknown market IDs, invalid fill prices, and inconsistent
   quantities fail closed instead of silently appearing as no order.
@@ -125,10 +137,13 @@ market-order lifecycle:
   exchange wrappers can apply their normal temporary/operational error handling
   instead of leaking an unrecognized transport exception.
 
-Deterministic tests cover status transitions, partial fills, cancellation
-acknowledgements, cancellation/fill races, malformed payloads, unknown markets,
-and ambiguous create/close/cancel outcomes. These tests do not claim that
-MFP's live mutation endpoints have been exercised.
+Deterministic tests cover status transitions, partial fills, zero-filled
+terminal responses, exact quantity evidence, cancellation acknowledgements
+and races, malformed payloads, unknown markets, ambiguous create/close/cancel
+outcomes, native order types, policy restrictions, order edits, attached exits,
+OCO snapshots, account-stream recovery, candle backfill/rate limits, and
+non-unit contract conversion. Live lifecycle evidence is limited to the
+separately identified earlier 0.001 BTC entry/close run.
 
 Account collateral handling uses the account's documented `risk.equity`,
 `risk.available_balance`, and `risk.margin_used` values. If available balance
@@ -141,12 +156,11 @@ order remains normalized as working until a later direct order lookup or
 account-stream update confirms a terminal canceled state.
 
 The REST client preserves structured error codes, recovery hints, request IDs,
-details, and `Retry-After`. For an order POST with an ambiguous transport
-failure, it now assigns a stable `client_order_id` and reconciles using
-`GET /v1/orders?client_order_id=...`. It never blindly repeats the POST. If
-lookup does not return exactly one matching order, it raises
-`manual_reconciliation` and requires operator review. Close/cancel write
-outcomes still require equivalent live lifecycle validation.
+details, and `Retry-After`. Ambiguous order POST and position-close outcomes
+are reconciled by stable `client_order_id`; an ambiguous cancellation is
+reconciled with direct order GET. No write is blindly repeated. Ambiguous
+order PATCHes and stale exit-batch conflicts are surfaced for fresh reads and
+operator/strategy reconciliation rather than automatic replay.
 
 Not implemented by the Freqtrade adapter: position reversal, isolated-margin
 adjustments, fills-history pagination, TWAP/VWAP/scaled order workflows, bulk
@@ -183,12 +197,14 @@ in CCXT contracts; MFP requests and raw order/position responses use market
 units. The adapter multiplies before submission/close and divides when
 normalizing fills and positions. Lot step, minimum and maximum market size are
 checked before submission. This path is covered by mocked non-unit multiplier
-tests (including a 50-unit contract), but still needs full provider-specific
-live validation before enabling those instruments.MFP is strictly one-way/net-position mode. Hedge mode is not supported: an
+tests (including a 50-unit contract), but still needs provider-specific live
+validation before enabling those instruments.
+
+MFP is strictly one-way/net-position mode. Hedge mode is not supported: an
 opposite-side fill reduces, closes, or flips the existing position; it cannot
-create a simultaneous long and short on the same market/account. The adapter
-therefore does not infer or emulate hedge positions. Both cross and isolated
-margin are supported, as each open position reports its own `margin_mode`.
+create a simultaneous long and short on the same market/account. Both cross
+and isolated margin are supported, as each open position reports its own
+`margin_mode`.
 
 Open positions are returned as a complete bounded set; closed positions use
 cursor pagination. The adapter currently consumes only the default open
@@ -286,9 +302,12 @@ policy, and open positions. It never submits or changes an order.
 ```
 
 The API key can also be supplied through `MFP_API_KEY`; never commit a real key.
-The adapter currently maps a minimal CCXT-compatible surface, not every Freqtrade
-exchange feature. Do not enable `mfp_allow_order_submission` until the documented live safety
-checklist is completed and a specific controlled live test has been approved.
+The adapter maps the Freqtrade/CCXT operations listed above, not every
+Freqtrade exchange feature. Exchange stoploss-on-exchange currently supports
+native MFP reduce-only stop-market protection; unsupported stop-limit
+stoploss configuration is rejected instead of silently converted to market.
+Do not enable `mfp_allow_order_submission` until the live safety checklist is
+completed and a specific controlled live test has been approved.
 
 ## Safety
 
