@@ -833,9 +833,7 @@ class _MfpCcxtSurface:
                 message = f"MFP order {order_id!r} has an invalid fill price."
                 raise OperationalException(message) from exc
             if not math.isfinite(normalized_fill_price) or normalized_fill_price <= 0:
-                raise OperationalException(
-                    f"MFP order {order_id!r} has an invalid fill price."
-                )
+                raise OperationalException(f"MFP order {order_id!r} has an invalid fill price.")
         timestamp = raw.get("requested_at", raw.get("created_at_ms", raw.get("timestamp")))
         if timestamp is None and raw.get("created_at"):
             try:
