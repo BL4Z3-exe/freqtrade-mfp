@@ -837,3 +837,30 @@ def test_invalid_account_order_cooldown_fails_closed():
             with client._order_submission_slot("account-invalid-cooldown", opening=True):
                 pytest.fail("Invalid policy must not permit an order attempt.")
         client.close()
+
+@pytest.mark.parametrize(
+    "kwargs,match",
+    [
+        ({"size": True, "leverage": 1}, "not booleans"),
+        ({"size": 0.001, "leverage": False}, "not booleans"),
+        ({"size": 0.001, "leverage": 1, "order_params": []}, "order_params must be an object"),
+    ],
+)
+def test_malformed_order_inputs_are_rejected_before_any_api_request(kwargs, match):
+    with patch("freqtrade.exchange.mfp_client.httpx.Client") as client_cls:
+        transport = client_cls.return_value
+        client = MyFundedPerpsClient(
+            api_key="fp_test_example",
+            account_id="account-1",
+            allow_order_submission=True,
+        )
+        params = {
+            "market_id": "binance|BTCUSDT",
+            "side": "buy",
+            "expected_price": None,
+        }
+        params.update(kwargs)
+        with pytest.raises(ValueError, match=match):
+            client.create_order(**params)
+        assert transport.request.call_count == 0
+        client.close()
