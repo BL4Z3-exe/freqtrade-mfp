@@ -13,8 +13,8 @@ import logging
 import os
 import secrets
 import time
-from urllib.parse import urlencode
 from collections.abc import AsyncIterator
+from urllib.parse import urlencode
 from typing import Any
 
 import websockets
@@ -73,7 +73,9 @@ class MyFundedPerpsAccountState:
         for row in rows:
             row_id = str(row.get("id") or "")
             if not row_id or row_id in result:
-                raise ValueError(f"MFP account-stream {label} snapshot has a missing or duplicate id.")
+                raise ValueError(
+                    f"MFP account-stream {label} snapshot has a missing or duplicate id."
+                )
             result[row_id] = row
         return result
 
@@ -94,7 +96,7 @@ class MyFundedPerpsAccountState:
     def open_positions(self, account_id: str) -> list[dict[str, Any]]:
         return list(self.positions.get(str(account_id), {}).values())
 
-    def apply(self, frame: dict[str, Any]) -> bool:
+    def apply(self, frame: dict[str, Any]) -> bool:  # noqa: C901
         """Apply one frame; return False when the cache must not be trusted."""
         if not isinstance(frame, dict):
             self.stale = True
@@ -317,17 +319,21 @@ class MyFundedPerpsStream:
         self.last_seq = 0
         self.last_time: int | None = None
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
+    async def events(self) -> AsyncIterator[dict[str, Any]]:  # noqa: C901
         """Yield decoded frames, resuming by sequence after transient disconnects."""
         attempt = 0
         while not self._closed:
             url = self.url
             if self.stream_id and self.last_seq and self.last_time is not None:
-                url = f"{url}?{urlencode({
-                    'resume': self.stream_id,
-                    'last_seq': self.last_seq,
-                    'since': self.last_time,
-                })}"
+                url = f"{url}?{
+                    urlencode(
+                        {
+                            'resume': self.stream_id,
+                            'last_seq': self.last_seq,
+                            'since': self.last_time,
+                        }
+                    )
+                }"
             try:
                 async with websockets.connect(
                     url,
@@ -342,7 +348,7 @@ class MyFundedPerpsStream:
                     while not self._closed:
                         try:
                             raw = await asyncio.wait_for(socket.recv(), timeout=45)
-                        except asyncio.TimeoutError as exc:
+                        except TimeoutError as exc:
                             raise WebSocketException(
                                 "MFP account stream was silent for 45 seconds."
                             ) from exc
@@ -399,9 +405,7 @@ class MyFundedPerpsStream:
                     self.last_time = None
                 delay = min(self.max_backoff, 2**attempt) + secrets.SystemRandom().uniform(0, 0.5)
                 attempt += 1
-                logger.warning(
-                    "MFP account stream closed (%s); retrying in %.1fs", exc, delay
-                )
+                logger.warning("MFP account stream closed (%s); retrying in %.1fs", exc, delay)
                 await asyncio.sleep(delay)
             except (WebSocketException, OSError) as exc:
                 self._socket = None
