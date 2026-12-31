@@ -265,6 +265,7 @@ class MyFundedPerpsClient:
         price: float | None = None,
         size: float | None = None,
         idempotency_key: str | None = None,
+        market_category: str | None = None,
     ) -> Any:
         """Edit a working MFP order after reconciling its current state."""
         if not self.allow_order_submission:
@@ -318,6 +319,7 @@ class MyFundedPerpsClient:
             account_id,
             opening=not reduce_only,
             market_id=market_id,
+            market_category=market_category,
         ) as mark_attempt:
             mark_attempt()
             try:
