@@ -549,6 +549,203 @@ class MyFundedPerpsClient:
                     recovery="manual_reconciliation",
                 ) from exc
 
+    def set_position_exit_orders(
+        self,
+        position_id: str,
+        expected_position_size: float,
+        expected_orders: list[dict[str, Any]],
+        operations: list[dict[str, Any]],
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Atomically place, modify, or cancel TP/SL legs with MFP snapshot checks."""
+        if not self.allow_order_submission:
+            raise RuntimeError("Position exit-order changes are disabled.")
+        if not isinstance(position_id, str) or not position_id.strip():
+            raise ValueError("position_id is required.")
+        if isinstance(expected_position_size, bool):
+            raise ValueError("expected_position_size must be finite and positive.")
+        try:
+            position_size = float(expected_position_size)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("expected_position_size must be finite and positive.") from exc
+        if not math.isfinite(position_size) or position_size <= 0:
+            raise ValueError("expected_position_size must be finite and positive.")
+        if not isinstance(expected_orders, list) or not isinstance(operations, list) or not operations:
+            raise ValueError("expected_orders and a non-empty operations list are required.")
+
+        normalized_expected: list[dict[str, Any]] = []
+        seen_order_ids: set[str] = set()
+        for row in expected_orders:
+            if not isinstance(row, dict):
+                raise ValueError("Every expected exit order must be an object.")
+            order_id = row.get("order_id")
+            execution_type = str(row.get("execution_type") or "").lower()
+            if not isinstance(order_id, str) or not order_id.strip() or order_id in seen_order_ids:
+                raise ValueError("expected_orders must contain unique non-empty order_id values.")
+            if execution_type not in {"market", "limit"}:
+                raise ValueError("Expected exit execution_type must be market or limit.")
+            seen_order_ids.add(order_id)
+            normalized_expected.append(
+                {
+                    "order_id": order_id,
+                    "execution_type": execution_type,
+                    "price": self._positive_exit_value(row.get("price"), "expected exit price"),
+                    "size": self._positive_exit_value(row.get("size"), "expected exit size"),
+                }
+            )
+
+        normalized_operations: list[dict[str, Any]] = []
+        for index, operation in enumerate(operations):
+            if not isinstance(operation, dict):
+                raise ValueError(f"Exit operation {index} must be an object.")
+            kind = str(operation.get("kind") or "").lower()
+            if kind == "place":
+                group = str(operation.get("group") or "").lower()
+                execution_type = str(operation.get("execution_type") or "").lower()
+                if group not in {"tp", "sl"} or execution_type not in {"market", "limit"}:
+                    raise ValueError("Place operations require group tp/sl and execution_type market/limit.")
+                item: dict[str, Any] = {
+                    "kind": "place",
+                    "group": group,
+                    "execution_type": execution_type,
+                    "price": self._positive_exit_value(operation.get("price"), "exit price"),
+                    "size": self._positive_exit_value(operation.get("size"), "exit size"),
+                }
+                if "oco_pair_with_operation_index" in operation:
+                    pair_index = operation["oco_pair_with_operation_index"]
+                    if isinstance(pair_index, bool) or not isinstance(pair_index, int):
+                        raise ValueError("oco_pair_with_operation_index must be an integer.")
+                    if pair_index < 0 or pair_index >= len(operations) or pair_index == index:
+                        raise ValueError("oco_pair_with_operation_index is outside the operations list.")
+                    item["oco_pair_with_operation_index"] = pair_index
+                trail = operation.get("trail")
+                if trail is not None:
+                    if (
+                        not isinstance(trail, dict)
+                        or trail.get("unit") not in {"percent", "price"}
+                    ):
+                        raise ValueError("trail must contain unit='percent' or unit='price'.")
+                    trail_value = self._positive_exit_value(trail.get("value"), "trail value")
+                    if trail["unit"] == "percent" and not 0.1 <= trail_value <= 20:
+                        raise ValueError("Percent trailing-stop distance must be between 0.10 and 20.")
+                    item["trail"] = {"unit": trail["unit"], "value": trail_value}
+                normalized_operations.append(item)
+            elif kind == "modify":
+                order_id = operation.get("order_id")
+                if not isinstance(order_id, str) or order_id not in seen_order_ids:
+                    raise ValueError("Modify operations must reference an order in expected_orders.")
+                item = {"kind": "modify", "order_id": order_id}
+                for field in ("price", "size"):
+                    if field in operation:
+                        item[field] = self._positive_exit_value(
+                            operation[field], f"modified exit {field}"
+                        )
+                if len(item) == 2:
+                    raise ValueError("Modify operations must change price, size, or both.")
+                normalized_operations.append(item)
+            elif kind == "cancel":
+                order_id = operation.get("order_id")
+                if not isinstance(order_id, str) or order_id not in seen_order_ids:
+                    raise ValueError("Cancel operations must reference an order in expected_orders.")
+                normalized_operations.append({"kind": "cancel", "order_id": order_id})
+            else:
+                raise ValueError(f"Unsupported MFP exit operation kind {kind!r}.")
+
+        for index, operation in enumerate(normalized_operations):
+            pair_index = operation.get("oco_pair_with_operation_index")
+            if pair_index is not None:
+                paired = normalized_operations[pair_index]
+                if paired.get("kind") != "place":
+                    raise ValueError("OCO references must point to another place operation.")
+                if paired.get("group") == operation.get("group"):
+                    raise ValueError("OCO pairs must connect one TP leg and one SL leg.")
+
+        account_id = self.account_id
+        if not account_id:
+            raise ValueError("MFP_ACCOUNT_ID is required to manage position exits.")
+        payload = {
+            "expected_position_size": position_size,
+            "expected_orders": normalized_expected,
+            "operations": normalized_operations,
+        }
+        with self._order_submission_slot(account_id, opening=False) as mark_attempt:
+            mark_attempt()
+            try:
+                return self._request(
+                    "PUT",
+                    f"/v1/positions/{position_id}/exit-orders",
+                    payload=payload,
+                    idempotency_key=idempotency_key or str(uuid4()),
+                )
+            except MyFundedPerpsAPIError as exc:
+                if exc.status_code in {403, 409, 422}:
+                    self.invalidate_trading_policy(account_id)
+                # In particular, 409 stale_snapshot is never retried. Caller
+                # must fetch fresh position and working-order state and rebuild.
+                raise
+
+    @staticmethod
+    def _positive_exit_value(value: Any, label: str) -> float:
+        if isinstance(value, bool):
+            raise ValueError(f"{label} must be finite and positive.")
+        try:
+            result = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{label} must be finite and positive.") from exc
+        if not math.isfinite(result) or result <= 0:
+            raise ValueError(f"{label} must be finite and positive.")
+        return result
+
+    def set_attached_exits(
+        self,
+        order_id: str,
+        *,
+        take_profit_price: float | None | object = ...,
+        stop_loss_price: float | None | object = ...,
+        replace_overlapping_exits: bool = False,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        """Set or remove attached TP/SL legs on an eligible working entry order."""
+        if not self.allow_order_submission:
+            raise RuntimeError("Attached exit changes are disabled.")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id is required.")
+        if take_profit_price is ... and stop_loss_price is ...:
+            raise ValueError("Supply take_profit_price and/or stop_loss_price; null removes a leg.")
+        if not isinstance(replace_overlapping_exits, bool):
+            raise ValueError("replace_overlapping_exits must be boolean.")
+        payload: dict[str, Any] = {
+            "replace_overlapping_exits": replace_overlapping_exits
+        }
+        if take_profit_price is not ...:
+            payload["take_profit_price"] = (
+                None
+                if take_profit_price is None
+                else self._positive_exit_value(take_profit_price, "take_profit_price")
+            )
+        if stop_loss_price is not ...:
+            payload["stop_loss_price"] = (
+                None
+                if stop_loss_price is None
+                else self._positive_exit_value(stop_loss_price, "stop_loss_price")
+            )
+        account_id = self.account_id
+        if not account_id:
+            raise ValueError("MFP_ACCOUNT_ID is required to manage attached exits.")
+        with self._order_submission_slot(account_id, opening=False) as mark_attempt:
+            mark_attempt()
+            try:
+                return self._request(
+                    "PUT",
+                    f"/v1/orders/{order_id}/attached-exits",
+                    payload=payload,
+                    idempotency_key=idempotency_key or str(uuid4()),
+                )
+            except MyFundedPerpsAPIError as exc:
+                if exc.status_code in {403, 409, 422}:
+                    self.invalidate_trading_policy(account_id)
+                raise
+
     def cancel_order(self, order_id: str, idempotency_key: str | None = None) -> Any:
         """Cancel a working order; disabled unless trading is opted in."""
         if not self.allow_order_submission:
