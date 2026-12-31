@@ -847,24 +847,6 @@ class MyFundedPerpsClient:
             idempotency_key=idempotency_key or str(uuid4()),
         )
 
-    def modify_order(
-        self,
-        order_id: str,
-        changes: dict[str, Any],
-        idempotency_key: str | None = None,
-    ) -> Any:
-        """Modify a working order; disabled unless trading is opted in."""
-        if not self.allow_order_submission:
-            raise RuntimeError("Order changes are disabled until explicitly enabled.")
-        if not changes:
-            raise ValueError("At least one order field must be supplied.")
-        return self._request(
-            "PATCH",
-            f"/v1/orders/{order_id}",
-            payload=changes,
-            idempotency_key=idempotency_key or str(uuid4()),
-        )
-
     def _validate_create_order(
         self,
         market_id: str,
