@@ -27,10 +27,12 @@ proot-distro login ubuntu
 cd ~/freqtrade-mfp
 source .venv/bin/activate
 freqtrade --version
+python -c "from freqtrade.exchange import Mfp; print(Mfp.__name__)"
 ~~~
 
 ## 3. Configure safely
 
+- Read [the MFP integration guide](mfp-integration.md) before configuring the exchange.
 - Start with Freqtrade dry-run and select the MFP exchange.
 - Keep mfp_allow_order_submission false or unset.
 - Never put API keys in shell commands, screenshots, Git, or this document.
