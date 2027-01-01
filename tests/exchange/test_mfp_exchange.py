@@ -313,8 +313,10 @@ def test_async_surface_reuses_one_market_stream(monkeypatch):
     assert FakeStream.instances[0].connect_count == 1
     assert FakeStream.instances[0].history_count == 3
     assert FakeStream.instances[0].subscribe_count == 1
-    assert third[-1][4] == 102
-    assert third[-1][5] == 3
+    # The retained-history final candle must supersede the cached live
+    # partial update for the same open time.
+    assert third[-1][4] == 101
+    assert third[-1][5] == 2
 
 
 def test_mfp_non_unit_contract_size_converts_contracts_to_market_units():
