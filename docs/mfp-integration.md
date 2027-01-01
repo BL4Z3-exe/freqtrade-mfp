@@ -70,8 +70,8 @@ Still requires additional validation before autonomous live use:
   permissive preflight never guarantees acceptance.
 - Persistent candle subscriptions, resume/reconnect, live-over-history
   same-bar merging, bounded caches, and history request rate coordination are
-  implemented. CI and mocked recovery tests are still required before
-  production use.
+  implemented. CI and mocked recovery tests cover the recovery paths; prolonged
+  live-stream stability and production recovery behavior remain unverified.
 
 ## REST endpoint coverage audit
 
@@ -88,7 +88,7 @@ v1 reference:
 | `GET /v1/accounts/{account_id}/trading-policy` | Effective trading policy | Implemented |
 | `GET /v1/positions?account_id=...` | Open positions | Implemented; canonical schema validated |
 | `GET /v1/positions/{position_id}` | Direct position lookup | Client method implemented; not part of Freqtrade polling path |
-| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only market, limit, or external conditional close | Mapped with stable client-order-ID recovery; live lifecycle validation pending |
+| `POST /v1/positions/{position_id}/close` | Partial/full reduce-only market, limit, or external conditional close | Market reduce-only full close live-tested once; limit, conditional, and partial-close lifecycle remain unverified |
 | `GET /v1/orders` | Working orders and client-order-id recovery | Implemented; working set is bounded and complete |
 | `GET /v1/orders/{order_id}` | Direct order lookup | Implemented; avoids searching a bounded recent-order page |
 | `POST /v1/orders` | Entry and native limit/chase/stop/take/conditional types, attached TP/SL | Mapped with validation, policy preflight, and ambiguous-write reconciliation |
