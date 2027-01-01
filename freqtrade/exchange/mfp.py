@@ -1493,7 +1493,14 @@ class _MfpAsyncSurface:
                 continue
             open_time = event.get("openTime")
             if isinstance(open_time, int) and not isinstance(open_time, bool) and open_time >= 0:
-                cache.setdefault(open_time, event)
+                cached = cache.get(open_time)
+                # A retained-history final candle must replace a live partial
+                # update for the same bar. Do not replace an already-final live
+                # event, which may be newer than the history snapshot.
+                if cached is None or (
+                    event.get("isFinal") is True and cached.get("isFinal") is not True
+                ):
+                    cache[open_time] = event
         if len(cache) > 2000:
             for old_time in sorted(cache)[:-2000]:
                 cache.pop(old_time, None)
