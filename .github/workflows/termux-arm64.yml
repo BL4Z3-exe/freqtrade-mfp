@@ -9,7 +9,7 @@ on:
       - ".github/workflows/termux-arm64.yml"
       - "requirements.txt"
       - "pyproject.toml"
-      - "freqtrade/exchange/mfp.py"
+      - "freqtrade/exchange/mfp*.py"
   workflow_dispatch:
 
 permissions:
