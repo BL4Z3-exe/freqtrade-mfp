@@ -44,7 +44,15 @@ jobs:
             python-version: "3.14"
           - os: "ubuntu-26.04-arm"
             python-version: "3.15"
-          # Windows: run every python version once per OS family
+          # macOS and Windows: run every python version once per OS family
+          - os: "macos-15"
+            python-version: "3.12"
+          - os: "macos-26"
+            python-version: "3.13"
+          - os: "macos-26"
+            python-version: "3.14"
+          - os: "macos-26"
+            python-version: "3.15"
           - os: "windows-2022"
             python-version: "3.12"
           - os: "windows-2022"
@@ -69,6 +77,13 @@ jobs:
           cache-dependency-glob: "requirements**.txt"
           cache-suffix: "${{ matrix.python-version }}"
 
+      - name: Installation - macOS (Brew)
+        if: ${{ runner.os == 'macOS' }}
+        run: |
+          # brew update
+          # TODO: Should be the brew upgrade
+          brew install libomp
+
       - name: Installation (python)
         run: |
           uv pip install -r requirements-dev.txt
@@ -89,21 +104,8 @@ jobs:
         run: |
           pytest --random-order --cov=freqtrade --cov=freqtrade_client --cov-config=.coveragerc
 
-      - name: Check Codecov token availability
-        id: codecov-token
-        if: (runner.os == 'Linux' && matrix.python-version == '3.14' && matrix.os == 'ubuntu-24.04')
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        run: |
-          if [ -n "${CODECOV_TOKEN:-}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Codecov upload because CODECOV_TOKEN is not configured."
-          fi
-
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: (runner.os == 'Linux' && matrix.python-version == '3.14' && matrix.os == 'ubuntu-24.04' && steps.codecov-token.outputs.available == 'true')
+        if: (runner.os == 'Linux' && matrix.python-version == '3.14' && matrix.os == 'ubuntu-24.04')
         with:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env] Intentionally not using environment variable.
@@ -120,7 +122,7 @@ jobs:
           python build_helpers/extract_config_json_schema.py
 
       - name: Run command docs partials extract
-        # This must be kept before the repository check to ensure that the schema is up-to-date
+        # This must be kept before the repository check to ensure that the docs are up-to-date
         if: ${{ (matrix.python-version == '3.13') }}
         run: |
           python build_helpers/create_command_partials.py
@@ -174,7 +176,7 @@ jobs:
           ruff format --check
 
       - name: Mypy
-        if: ${{ matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-26.04' }}
+        if: ${{ matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-26.04' || matrix.os == 'macos-15' }}
         run: |
           mypy freqtrade scripts tests
 
@@ -394,6 +396,8 @@ jobs:
 
       - name: Publish to PyPI (Test)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
 
   deploy-pypi:
     name: "Publish Python 🐍 distribution 📦 to PyPI"
