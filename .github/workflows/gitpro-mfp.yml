@@ -1,0 +1,98 @@
+name: GitPro MFP validation
+# Authenticated checks run for workflow_dispatch, gitpro-mfp pushes, and
+# same-repository PRs whose head is gitpro-mfp. PR secrets are never exposed
+# to fork PRs. All authentication checks below are GET-only; no order writes.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - gitpro-*
+    paths:
+      - "freqtrade/exchange/mfp*.py"
+      - "tests/exchange/test_mfp_*.py"
+      - "scripts/mfp_sandbox_position_check.py"
+      - "scripts/mfp_live_readonly_check.py"
+      - "scripts/mfp_live_trading_preflight.py"
+      - "scripts/mfp_live_order_lifecycle_test.py"
+      - ".github/workflows/gitpro-mfp.yml"
+      - ".github/workflows/gitpro-mfp-live-test.yml"
+      - "pyproject.toml"
+      - "requirements*.txt"
+  pull_request:
+    paths:
+      - "freqtrade/exchange/mfp*.py"
+      - "tests/exchange/test_mfp_*.py"
+      - "scripts/mfp_smoke_test.py"
+      - "scripts/mfp_live_trading_preflight.py"
+      - "scripts/mfp_live_order_lifecycle_test.py"
+      - ".github/workflows/gitpro-mfp.yml"
+      - "pyproject.toml"
+      - "requirements*.txt"
+
+permissions:
+  contents: read
+
+# Serialize validation runs so commits do not share one API-key GET quota at once.
+# Live credential checks below run only on explicit workflow_dispatch.
+concurrency:
+  group: gitpro-mfp-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mfp-tests:
+    name: MFP transport tests (Python 3.12)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          activate-environment: true
+          python-version: "3.12"
+
+      - name: Install project and test dependencies
+        run: |
+          uv pip install -r requirements-dev.txt
+          uv pip install -e ft_client/
+          uv pip install -e .
+
+      - name: Run MFP tests
+        run: |
+          pytest -q tests/exchange/test_mfp_client.py tests/exchange/test_mfp_stream.py tests/exchange/test_mfp_market_stream.py tests/exchange/test_mfp_ohlcv.py tests/exchange/test_mfp_exchange.py tests/exchange/test_mfp_sandbox_position_check.py tests/exchange/test_mfp_live_readonly_check.py
+
+      - name: Verify authenticated sandbox positions (opt-in)
+        if: github.event_name == 'workflow_dispatch' && vars.MFP_ENABLE_SANDBOX_CHECK == 'true'
+        env:
+          MFP_API_KEY: ${{ secrets.MFP_SANDBOX_API_KEY }}
+          MFP_ACCOUNT_ID: ${{ secrets.MFP_SANDBOX_ACCOUNT_ID }}
+        run: python scripts/mfp_sandbox_position_check.py
+
+      - name: Mask account identifier
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MFP_LIVE_ACCOUNT_ID: ${{ secrets.MFP_LIVE_ACCOUNT_ID }}
+        run: printf '::add-mask::%s\n' "$MFP_LIVE_ACCOUNT_ID"
+
+      - name: Verify live API key using GET requests only
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MFP_LIVE_READONLY_API_KEY: ${{ secrets.MFP_LIVE_READONLY_API_KEY }}
+          MFP_LIVE_ACCOUNT_ID: ${{ secrets.MFP_LIVE_ACCOUNT_ID }}
+        run: python scripts/mfp_live_readonly_check.py
+
+      - name: Verify live trading credential and preflight approved BTC test (GET only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MFP_LIVE_TRADING_API_KEY: ${{ secrets.MFP_LIVE_TRADING_API_KEY }}
+          MFP_LIVE_ACCOUNT_ID: ${{ secrets.MFP_LIVE_ACCOUNT_ID }}
+        run: python scripts/mfp_live_trading_preflight.py
+
+      - name: Check MFP integration for correctness
+        run: |
+          ruff check --select F,E4,E7,E9 freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py scripts/mfp_live_order_lifecycle_test.py tests/exchange/test_mfp_*.py
+          python -m compileall -q freqtrade/exchange/mfp*.py scripts/mfp_smoke_test.py scripts/mfp_sandbox_position_check.py scripts/mfp_live_readonly_check.py scripts/mfp_live_trading_preflight.py scripts/mfp_live_order_lifecycle_test.py

@@ -1,0 +1,41 @@
+name: Termux ARM64 installation
+on:
+  push:
+    branches: [gitpro-mfp]
+    paths:
+      - "scripts/bootstrap_termux.sh"
+      - "scripts/install_termux_ubuntu.sh"
+      - "docs/termux_install.md"
+      - ".github/workflows/termux-arm64.yml"
+      - "requirements.txt"
+      - "pyproject.toml"
+      - "freqtrade/exchange/mfp*.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu-arm64-install:
+    name: Ubuntu 24.04 ARM64 full install smoke test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gitpro-mfp
+          persist-credentials: false
+      - name: Validate installer syntax
+        run: |
+          bash -n scripts/bootstrap_termux.sh
+          bash -n scripts/install_termux_ubuntu.sh
+      - name: Install Freqtrade and verify MFP resolver import
+        env:
+          FREQTRADE_DIR: ${{ github.workspace }}
+          FREQTRADE_BRANCH: gitpro-mfp
+        run: bash scripts/install_termux_ubuntu.sh
+      - name: Verify installed CLI and exchange import
+        run: |
+          source .venv/bin/activate
+          freqtrade --version
+          python -c "from freqtrade.exchange import Mfp; print(Mfp.__name__)"
