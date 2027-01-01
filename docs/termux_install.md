@@ -37,6 +37,10 @@ freqtrade --version
 - Do not run live-order lifecycle scripts as an installation test.
 - The installer does not create credentials, enable order submission, or submit orders.
 
+## Validation scope
+
+The repository's `Termux ARM64 installation` GitHub Actions workflow runs the Ubuntu ARM64 installer on a hosted ARM64 Linux runner. This checks the ARM64 Ubuntu/proot installation path, but it is not a test on a physical Android device or inside the Termux app. A physical-device validation must run the bootstrap commands above on an actual ARM64 Android device and confirm the final `freqtrade --version` and MFP exchange import. Do not report the hosted runner result as an Android-device pass.
+
 ## Notes and limitations
 
 - This is a Linux userspace under proot, not native Android Python support.
